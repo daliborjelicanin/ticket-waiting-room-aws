@@ -982,6 +982,7 @@ or ruleset**.* Both facts change this entry.
   in a PR that later merges. This is set once in bootstrap
   (`PUT /repos/{owner}/{repo}/actions/oidc/customization/sub`), and the trust policies match the
   full string. Never a wildcard on the repository.
+  - *Changed 2026-11-20: `tf-plan` may decrypt through Lambda only.* The first PR plan showed all three Lambdas as changed right after an apply: `GetFunction` decrypts a function's environment with the caller's permissions, and the blanket `kms:Decrypt` deny made it return an error instead of the variables. The deny now excepts `kms:ViaService = lambda.<region>.amazonaws.com`. Those variables are configuration, already in the state the role reads; secrets stay in Secrets Manager, still denied.
   - *Found 2026-11-13:* GitHub issues the **immutable** subject for this repository:
     `repo:<owner>@<owner-id>/<repo>@<repo-id>:…`. The numeric ids make a deleted-and-recreated
     repository with the same name unable to assume the roles. The trust policies use that
