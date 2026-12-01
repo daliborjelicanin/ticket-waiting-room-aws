@@ -15,9 +15,7 @@ plan=${2:?usage: ci-plan.sh <root-dir> <planfile>}
 : "${TF_VAR_account_id:?the account id, from the AWS_ACCOUNT_ID secret}"
 here=$(dirname "$0")
 
-TF_VAR_image_digests=$(aws ssm get-parameters-by-path --path "/twr/${TF_VAR_env:-dev}/images" \
-  --query 'Parameters[].[Name,Value]' --output json |
-  jq -c 'map({key: (.[0] | split("/") | last), value: .[1]}) | from_entries') || exit 1
+TF_VAR_image_digests=$("$here/image-digests.sh") || exit 1
 export TF_VAR_image_digests
 echo "image digests for: $(jq -r 'keys | join(", ")' <<<"$TF_VAR_image_digests")"
 

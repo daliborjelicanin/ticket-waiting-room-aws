@@ -1,0 +1,110 @@
+# session (D15, D23): the session stack from CI, as tf-apply-session behind the `session`
+# environment. It runs infra/scripts/session.sh, so the order (data, edge, saga, seat-inventory;
+# migrations; every service; smoke) lives in one place for the owner and for CI.
+#
+#   action up        bring the session up (or re-apply it), smoke it, date it: expires_at =
+#                    now + hours, after which session-reaper.yml destroys it. Running `up`
+#                    again with new hours extends a session.
+#   action down      destroy it and run the account sweep
+#   action up-down   up, smoke, down: the cold rebuild as a test (retro §9). Two jobs, because
+#                    a role session lasts one hour and the pair takes about that.
+#
+# Digests are resolved from SSM /twr/dev/images at dispatch and printed in the job summary.
+# A rollback is a dispatch with a service's previous digest (from an earlier run's summary)
+# in its input; digests identify nothing, so they may be inputs (D14).
+#
+# The load-test allow-list address (D6) is never an input: it would print in the public log.
+name: session
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: up, down, or up-down (the cold rebuild test)
+        type: choice
+        options: [up, down, up-down]
+        default: up
+      hours:
+        description: hours until the reaper destroys the session (1-24)
+        type: string
+        default: "4"
+      seat-inventory-service:
+        description: rollback digest (sha256:...), empty = the one in SSM
+        type: string
+        default: ""
+      waiting-room-service:
+        description: rollback digest (sha256:...), empty = the one in SSM
+        type: string
+        default: ""
+      checkout-payment-service:
+        description: rollback digest (sha256:...), empty = the one in SSM
+        type: string
+        default: ""
+      ticket-issuance-service:
+        description: rollback digest (sha256:...), empty = the one in SSM
+        type: string
+        default: ""
+      notification-service:
+        description: rollback digest (sha256:...), empty = the one in SSM
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# Shared with session-reaper.yml: the reaper never destroys a session while it is applied.
+concurrency:
+  group: session
+  cancel-in-progress: false
+
+jobs:
+  up:
+    name: session up
+    if: github.ref == 'refs/heads/main' && inputs.action != 'down'
+    environment: session
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/session-setup
+        with:
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+          overrides: ${{ toJSON(inputs) }}
+      - name: session.sh up (data, edge, saga, seat-inventory; migrations; services; smoke)
+        env:
+          TF_VAR_account_id: ${{ secrets.AWS_ACCOUNT_ID }}
+          AUTO_APPROVE: "1"
+          SESSION_HOURS: ${{ inputs.hours }}
+        run: infra/scripts/session.sh up
+
+  down:
+    name: session down
+    needs: up
+    # up-down tears down even after a failed up: a half-built session is the costly kind.
+    if: >-
+      github.ref == 'refs/heads/main' && !cancelled()
+      && (inputs.action == 'down' || (inputs.action == 'up-down' && needs.up.result != 'skipped'))
+    environment: session
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/session-setup
+        with:
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+          overrides: ${{ toJSON(inputs) }}
+      - name: session.sh down (destroy, sweep)
+        env:
+          TF_VAR_account_id: ${{ secrets.AWS_ACCOUNT_ID }}
+          AUTO_APPROVE: "1"
+        run: infra/scripts/session.sh down

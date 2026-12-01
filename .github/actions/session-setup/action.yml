@@ -1,0 +1,55 @@
+# What every session job needs before session.sh (session.yml, session-reaper.yml): Terraform,
+# the OIDC subject printed (D14), tf-apply-session's credentials (one hour, so each job takes
+# its own), the API ids masked, the image digests resolved (with any rollback overrides) into
+# TF_VAR_image_digests and the job summary, and the session root initialised.
+name: session-setup
+description: credentials, masking, digests and init for a session job
+
+inputs:
+  account-id:
+    description: the AWS_ACCOUNT_ID secret (a composite action cannot read secrets itself)
+    required: true
+  overrides:
+    description: JSON of rollback digests by module; empty values mean "the one in SSM"
+    required: false
+    default: "{}"
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-terraform
+    - name: OIDC subject
+      shell: bash
+      run: scripts/oidc-subject.sh
+    - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: arn:aws:iam::${{ inputs.account-id }}:role/twr-dev-tf-apply-session
+        role-session-name: session-${{ github.run_id }}-${{ github.job }}
+        aws-region: eu-central-1
+    - name: Mask the API ids
+      shell: bash
+      run: scripts/ci-mask-apis.sh
+    - name: Resolve image digests
+      shell: bash
+      env:
+        INPUT_OVERRIDES: ${{ inputs.overrides }}
+      run: |
+        set -euo pipefail
+        over=$(jq -c 'with_entries(select((.key | endswith("-service")) and .value != ""))' <<<"$INPUT_OVERRIDES")
+        digests=$(OVERRIDES="$over" infra/scripts/image-digests.sh)
+        echo "TF_VAR_image_digests=$digests" >> "$GITHUB_ENV"
+        {
+          echo "### Image digests, job \`$GITHUB_JOB\` (a rollback dispatches one of these back)"
+          echo
+          echo "| module | digest | from |"
+          echo "|---|---|---|"
+          jq -r --argjson over "$over" 'to_entries[] | select(.key | endswith("-service"))
+            | "| `\(.key)` | `\(.value)` | \(if $over[.key] then "**input (rollback)**" else "SSM" end) |"' <<<"$digests"
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: Init the session root
+      shell: bash
+      env:
+        TF_VAR_account_id: ${{ inputs.account-id }}
+      run: |
+        set -o pipefail
+        infra/scripts/tf-init.sh infra/live/session -lockfile=readonly -no-color 2>&1 | infra/scripts/mask-ids.sh

@@ -154,6 +154,16 @@ afterwards (`scripts/invariants.sh` — the "0 double-sold seats" line). k6 runs
   — the whole session in D23's order: apply data, edge, saga and seat-inventory; `migrate.sh`
   both databases; apply every service. `down` destroys and runs the sweep. Each apply asks
   for approval unless `AUTO_APPROVE=1`. See `docs/runbook-session.md`
+- `infra/scripts/smoke.sh` (with the session root initialised) — read-only: every session ECS
+  service running, and an anonymous GET per HTTP route answering 401 through the edge (the
+  service's own JWT check, so the request crossed API Gateway, WAF, the VPC link and the
+  ALB). `session.sh up` runs it last
+- `DRY_RUN=1 infra/scripts/session-reap.sh` (same) — what the hourly reaper would do: destroy
+  only once `/twr/dev/session/expires_at` has passed (or is missing with resources up).
+  `session.sh up` writes it (`SESSION_HOURS`, default 4); running `up` again extends a session
+- `infra/scripts/image-digests.sh` — the deployed digests from SSM as the
+  `TF_VAR_image_digests` JSON; `OVERRIDES='{"<module>":"sha256:…"}'` replaces entries (a
+  rollback, as `session.yml`'s digest inputs do)
 - `infra/scripts/migrate.sh <checkout|ticketing>` (after `source infra/scripts/tf-env.sh`, with
   the session up with `enable_db` and `enable_nat`) — runs that database's migration task
   (the service image's `migrate` profile, D10) on on-demand Fargate, waits for it, prints the
@@ -201,10 +211,10 @@ afterwards (`scripts/invariants.sh` — the "0 double-sold seats" line). k6 runs
   zero IntelliJ problems across every `.tf` file and a `plan` read before reporting done
 
 Not yet added (deliberately deferred until the relevant phase/work needs them):
-Jib/`bootBuildImage` config; `session.yml` and `session-reaper.yml` (slice 4).
-`images.yml` builds the images, `terraform.yml` plans and applies foundation, and `drift.yml`
-plans it nightly;
-`session` is still applied from the owner's machine with `session.sh`. Docker packaging is hand-written per module — see `seat-inventory-service/Dockerfile` (Fargate service) and
+Jib/`bootBuildImage` config. Slice 4's workflows are all in: `images.yml` builds the images,
+`terraform.yml` plans foundation on PRs and is the **only** way it is applied (a local apply is
+break-glass, `infra/README.md`), `drift.yml` plans it nightly, `session.yml` runs `session.sh`
+from CI, and `session-reaper.yml` destroys an expired session hourly. Docker packaging is hand-written per module — see `seat-inventory-service/Dockerfile` (Fargate service) and
 `hold-cleanup-lambda/Dockerfile` (Lambda container image).
 
 ## Secrets and Identifiers — Never Committed

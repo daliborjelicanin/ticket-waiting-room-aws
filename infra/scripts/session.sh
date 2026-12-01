@@ -8,12 +8,21 @@
 #   infra/scripts/session.sh down                   # destroy, then the account sweep
 #
 # up:
+#   0. write SSM /twr/<env>/session/expires_at = now + SESSION_HOURS (default 4): the hourly
+#      session-reaper destroys the session after it (D15). Written first, so a half-built
+#      session is reaped too. Running `up` again extends it; that is how a session lives longer.
 #   1. apply data, edge, saga and seat-inventory (it waits for steady state). seat-inventory
 #      goes first because the refund path needs its idempotent confirm before the saga runs.
 #   2. migrate.sh checkout, then ticketing: the databases and roles exist before their
 #      services start, and a failed migration stops here, before any service sees the schema.
 #   3. apply every service.
-# Each apply asks for approval; AUTO_APPROVE=1 skips that (the workflow, from slice 4).
+#   4. smoke.sh: every service running, each HTTP route answering 401 through the edge.
+# down: destroy, delete expires_at, run the account sweep.
+# Each apply asks for approval; AUTO_APPROVE=1 skips that (session.yml, the reaper).
+#
+# In GitHub Actions (session.yml, session-reaper.yml) the role's credentials stand in for the
+# profile, and Terraform runs with -json through tf-log.sh: a public log gets addresses and
+# actions, never attribute values (D14).
 # Arguments after `--` go to every apply (and the destroy), e.g. a -var for the load test.
 #
 # Needs the five service images' digests in TF_VAR_image_digests (tf-env.sh reads them from
@@ -23,9 +32,16 @@ CMD=${1:?up or down}
 shift
 [[ "${1:-}" == "--" ]] && shift
 EXTRA=("$@")
-[[ "${AWS_PROFILE:-}" == twr-dev ]] || { echo "AWS_PROFILE is not twr-dev -- source infra/scripts/tf-env.sh first" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT="$HERE/../live/session"
+CI=${GITHUB_ACTIONS:-false}
+if [[ "$CI" == true ]]; then
+  : "${TF_VAR_account_id:?the account id, from the AWS_ACCOUNT_ID secret}"
+  [[ "${AUTO_APPROVE:-}" == 1 ]] || { echo "in CI, AUTO_APPROVE=1 (nobody can answer the prompt)" >&2; exit 2; }
+else
+  [[ "${AWS_PROFILE:-}" == twr-dev ]] || { echo "AWS_PROFILE is not twr-dev -- source infra/scripts/tf-env.sh first" >&2; exit 2; }
+fi
+EXPIRES_PARAM="/twr/${TF_VAR_env:-dev}/session/expires_at"
 
 ALL_SERVICES='["seat-inventory","waiting-room","checkout","issuance","notification"]'
 # Everything the services need. WAF included: the saga's own requests pass it (D5), and its
@@ -38,9 +54,17 @@ approve=()
 
 stage() { echo; echo "=== session.sh: $*"; }
 
-apply() {
-  terraform -chdir="$ROOT" apply -input=false "${approve[@]}" "${TOGGLES[@]}" -var "services=$1" "${EXTRA[@]}"
+# apply|destroy, with the toggles and the given services. In CI: -json through tf-log.sh.
+tf() {
+  local cmd=$1 services=$2
+  if [[ "$CI" == true ]]; then
+    terraform -chdir="$ROOT" "$cmd" -input=false -lock-timeout=5m -auto-approve -json \
+      "${TOGGLES[@]}" -var "services=$services" "${EXTRA[@]}" | "$HERE/tf-log.sh"
+    return "${PIPESTATUS[0]}"
+  fi
+  terraform -chdir="$ROOT" "$cmd" -input=false "${approve[@]}" "${TOGGLES[@]}" -var "services=$services" "${EXTRA[@]}"
 }
+apply() { tf apply "$1"; }
 
 case "$CMD" in
   up)
@@ -52,6 +76,14 @@ need = ["seat-inventory-service", "waiting-room-service", "checkout-payment-serv
 print(" ".join(r for r in need if r not in have))')
     [[ -z "$missing" ]] || { echo "no image digest for: $missing (push it, then re-source tf-env.sh)" >&2; exit 2; }
 
+    hours=${SESSION_HOURS:-4}
+    if ! [[ "$hours" =~ ^[0-9]+$ ]] || ((hours < 1 || hours > 24)); then
+      echo "SESSION_HOURS is 1..24, not '$hours'" >&2; exit 2
+    fi
+    expires=$(date -u -d "+$hours hours" +%Y-%m-%dT%H:%M:%SZ)
+    aws ssm put-parameter --name "$EXPIRES_PARAM" --type String --overwrite --value "$expires" >/dev/null
+    stage "expires_at $expires (the reaper destroys the session after it; run up again to extend)"
+
     stage "1/3 data, edge, saga, seat-inventory"
     apply '["seat-inventory"]'
 
@@ -62,13 +94,21 @@ print(" ".join(r for r in need if r not in have))')
     stage "3/3 every service"
     apply "$ALL_SERVICES"
 
-    stage "up"
-    terraform -chdir="$ROOT" output -raw invoke_url >/dev/null && echo "edge: terraform -chdir=infra/live/session output -raw invoke_url"
+    stage "smoke"
+    "$HERE/smoke.sh"
+
+    stage "up until $expires"
+    [[ "$CI" == true ]] || echo "edge: terraform -chdir=infra/live/session output -raw invoke_url"
     ;;
   down)
     stage "destroy"
-    terraform -chdir="$ROOT" destroy -input=false "${approve[@]}" "${TOGGLES[@]}" -var "services=$ALL_SERVICES" "${EXTRA[@]}"
+    tf destroy "$ALL_SERVICES"
+    aws ssm delete-parameter --name "$EXPIRES_PARAM" 2>/dev/null || true
     stage "sweep"
+    if [[ "$CI" == true ]]; then
+      "$HERE/../../scripts/teardown-sweep.sh" 2>&1 | "$HERE/mask-ids.sh"
+      exit "${PIPESTATUS[0]}"
+    fi
     "$HERE/../../scripts/teardown-sweep.sh"
     ;;
   *)

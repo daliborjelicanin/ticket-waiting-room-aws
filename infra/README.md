@@ -8,8 +8,8 @@ The plan, with every decision this code follows, is [`docs/phase2-plan.md`](../d
 |---|---|---|---|
 | `org/` | management | own bucket in the management account (local until it exists) | the owner, by hand |
 | `bootstrap/` | `twr-dev` | local, then migrated to the bucket it creates | the owner, by hand, once |
-| `live/foundation/` | `twr-dev` | `foundation.tfstate` | the owner (slices 0–3), then `tf-apply-foundation` from CI |
-| `live/session/` | `twr-dev` | `session.tfstate` | the owner or `tf-apply-session`; destroyed after every session |
+| `live/foundation/` | `twr-dev` | `foundation.tfstate` | **only `terraform.yml`** (`tf-apply-foundation`, after the reviewer approves) since 2026-12-01; a local apply is break-glass only (D12) |
+| `live/session/` | `twr-dev` | `session.tfstate` | `session.yml` (`tf-apply-session`), or the owner's `session.sh`; destroyed after every session, at the latest by `session-reaper.yml` |
 
 `modules/` holds the project's own modules (D1). Only the VPC comes from
 `terraform-aws-modules`, version-pinned, wrapped by `modules/network`.
@@ -22,6 +22,16 @@ source infra/scripts/tf-env.sh                     # twr-dev (use "default" for 
 infra/scripts/tf-init.sh infra/live/foundation     # roots with the S3 backend
 terraform -chdir=infra/live/foundation plan
 ```
+
+Locally, foundation is **planned, never applied**: a change merges to `main`, and
+`terraform.yml` applies it after the `foundation` reviewer approves. A dispatch of
+`terraform.yml` with no change rolls the Lambdas onto newly recorded image digests. A local
+`apply` is break-glass only (CI down while something must change), under the admin permission
+set, and noted in the plan afterwards.
+
+The session stack runs from `session.yml` (up, down, or up-down) or locally with
+`infra/scripts/session.sh`; both date it with `expires_at`, and `session-reaper.yml` destroys it
+an hour or less after that ([runbook](../docs/runbook-session.md)).
 
 `tf-env.sh` exports `AWS_PROFILE` and `TF_VAR_account_id`. Every root pins
 `allowed_account_ids` to that id, so a shell left on the wrong profile fails at `plan`.

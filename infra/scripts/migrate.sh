@@ -17,7 +17,8 @@
 set -euo pipefail
 DB=${1:?database: checkout or ticketing}
 [[ "$DB" == checkout || "$DB" == ticketing ]] || { echo "database is checkout or ticketing, not '$DB'" >&2; exit 2; }
-[[ "${AWS_PROFILE:-}" == twr-dev ]] || { echo "AWS_PROFILE is not twr-dev -- source infra/scripts/tf-env.sh first" >&2; exit 2; }
+# In GitHub Actions (session.yml) the role's credentials stand in for the profile.
+[[ "${AWS_PROFILE:-}" == twr-dev || "${GITHUB_ACTIONS:-}" == true ]] || { echo "AWS_PROFILE is not twr-dev -- source infra/scripts/tf-env.sh first" >&2; exit 2; }
 ENV_NAME=${TWR_ENV:-dev}
 CLUSTER="twr-$ENV_NAME"
 FAMILY="twr-$ENV_NAME-migrate-$DB"

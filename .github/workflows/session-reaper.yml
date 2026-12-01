@@ -1,0 +1,40 @@
+# session-reaper (D15, D17): every hour, destroy the session once its expires_at has passed.
+# The real brake on spend: a forgotten session is the realistic way to overspend, and a budget
+# only reports it a day later. The decision is infra/scripts/session-reap.sh: no session, or
+# one still in date, is left alone; expired or undated, it is destroyed with session.sh down.
+name: session-reaper
+
+on:
+  schedule:
+    - cron: "41 * * * *" # hourly, off the top of the hour when GitHub's scheduler is busiest
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Shared with session.yml: never reap a session while it is being applied.
+concurrency:
+  group: session
+  cancel-in-progress: false
+
+jobs:
+  reap:
+    name: reap
+    if: github.ref == 'refs/heads/main'
+    environment: session
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/session-setup
+        with:
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+      - name: Reap if expired
+        env:
+          TF_VAR_account_id: ${{ secrets.AWS_ACCOUNT_ID }}
+        run: infra/scripts/session-reap.sh

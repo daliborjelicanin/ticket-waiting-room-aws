@@ -15,6 +15,27 @@ What bills while it is up (eu-central-1), about **$0.20/h**:
 The saga bills per state transition. Up takes about 20 minutes, mostly Postgres and Valkey;
 down about 15.
 
+## From CI (slice 4)
+
+`session.yml`, dispatched from the Actions tab or `gh workflow run session.yml -f action=…`,
+runs this same script as `tf-apply-session` (D14), so everything below holds for it too:
+
+| `action` | Does |
+|---|---|
+| `up` | §1–§2: up, migrate, services, smoke; `expires_at` = now + `hours` (default 4) |
+| `down` | §3: destroy and sweep |
+| `up-down` | both, as two jobs (a role session lasts an hour): the cold rebuild as a test |
+
+- **Rollback.** Each service has a digest input. Re-dispatch `up` with the previous digest
+  from an earlier run's job summary (the *Image digests* table); empty means the one in SSM.
+- **Expiry.** `session-reaper.yml` runs hourly and destroys the session once `expires_at` has
+  passed, whoever brought it up. To keep a session longer, dispatch `up` again with new
+  `hours`; never disable the reaper. `DRY_RUN=1 infra/scripts/session-reap.sh` shows its
+  decision.
+- **Logs** are public: Terraform runs with `-json` through `tf-log.sh` (addresses and actions
+  only), the API ids and the account id are masked, and the load-test allow-list address is
+  never an input (it is applied only from the owner's machine, D6).
+
 ## 0. Shell and images
 
 ```bash
