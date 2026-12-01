@@ -1,0 +1,73 @@
+# drift (D15): every night, plan foundation as tf-plan against what is live. Any change means
+# foundation and the code disagree: a console edit, an apply that never ran (images.yml
+# recorded a Lambda digest that was never rolled out), or a provider default that moved.
+#
+#   exit 0  no drift: an open drift issue is closed with a comment
+#   exit 2  drift: one issue labelled `drift`, opened or updated with the change summary
+#   exit 1  the plan failed: the run goes red, which emails the owner
+#
+# Read-only: tf-plan writes nothing but its lock file (D14). The issue carries addresses and
+# actions only (plan-summary.sh, masked); the full plan stays on the runner. Session is not
+# checked: it exists only while a session runs, and the reaper owns it.
+name: drift
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # 03:17 UTC, off the hour when GitHub's scheduler is busiest
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Not the apply's group: a queued run there would cancel an apply waiting for approval. A plan
+# during an apply waits for the state lock instead (-lock-timeout in ci-plan.sh).
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  ROOT: infra/live/foundation
+
+jobs:
+  foundation:
+    name: foundation drift
+    # tf-plan trusts drift.yml on main only.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-terraform
+      - name: OIDC subject
+        run: scripts/oidc-subject.sh
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/twr-dev-tf-plan
+          role-session-name: drift-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Plan
+        id: plan
+        env:
+          TF_VAR_account_id: ${{ secrets.AWS_ACCOUNT_ID }}
+        run: |
+          set +e
+          infra/scripts/ci-plan.sh "$ROOT" tfplan
+          rc=$?
+          set -e
+          [[ $rc != 1 ]] || exit 1
+          infra/scripts/plan-summary.sh "$ROOT" tfplan foundation > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "drift=$([[ $rc == 2 ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Open, update or close the drift issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRIFT: ${{ steps.plan.outputs.drift }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/drift-issue.sh

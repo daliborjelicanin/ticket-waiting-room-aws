@@ -1687,12 +1687,13 @@ Working rhythm per slice: **(a) write the module + `plan` → (b) apply in a ses
 - **Learn:** migrations as a deploy step, ECS Exec as the bastion
 
 ### 4. CI/CD — $0
-- [ ] Infracost comment on infra PRs (API key as an Actions secret) (D17)
-  - *Written 2026-11-20, not yet run.* `terraform.yml`'s `cost` job, on PRs only. It prices both stacks from the code alone, with no AWS credentials. The base branch and the PR are each priced from `infracost.yml`, and the difference is posted as one PR comment; foundation is priced as is, session with everything on for a full month (D17). The account id is a placeholder, so the comment cannot identify the account.
+- [x] Infracost comment on infra PRs (API key as an Actions secret) (D17)
+  - *Green 2026-12-01 on PR #2:* both stacks priced against `main`. Full month: session with everything on **$155.73**, foundation $5.60, usage-priced resources excluded. Infracost's own comment shows no prices when nothing changed, so a table of each stack's total for the PR and its base now follows it. *Known flake:* one run priced the base's WAF ACL a rule short ($8 against $9), a spurious "+$1"; a re-run on the same commits agreed. Treat a ±$1 on `aws_wafv2_web_acl` with no WAF change as noise.
+  - *Written 2026-11-20.* `terraform.yml`'s `cost` job, on PRs only. It prices both stacks from the code alone, with no AWS credentials. The base branch and the PR are each priced from `infracost.yml`, and the difference is posted as one PR comment; foundation is priced as is, session with everything on for a full month (D17). The account id is a placeholder, so the comment cannot identify the account.
     - **CLI:** the classic 0.10.50, pinned by digest. The v2 CLI is built around Infracost Cloud scans and plugins that auto-update unpinned. `INFRACOST_ENABLE_CLOUD=false` keeps results off Infracost's dashboard.
     - **Comments:** the plan summary and the cost estimate are separate comments, each found by a hidden marker (`scripts/pr-comment.sh`) and edited on each push.
     - **Usage-priced resources** show $0 without a usage file; the hourly ones are what a forgotten session costs.
-- [ ] `ci.yml`, `images.yml` (affected-image matrix, native arm64, digests → SSM, SBOM), `terraform.yml` (gates, `terraform test`, plan **summary** comment, gated apply) — *in progress 2026-11-20:*
+- [x] `ci.yml`, `images.yml` (affected-image matrix, native arm64, digests → SSM, SBOM), `terraform.yml` (gates, `terraform test`, plan **summary** comment, gated apply) — *done 2026-12-01:*
   - **`images.yml` green on GitHub 2026-11-20.** A push that touched no image module built none. A manual dispatch built all 8 on arm64 in 1–2 minutes each. In the run log the account id appears 0 times; GitHub masked it 130 times. The OIDC `sub` came out in the immutable form the trust policies expect. The 5 services are image indexes with attestations, the 3 Lambdas single manifests. All 8 SSM digests match ECR.
     - **Matrix.** It comes from `scripts/affected-images.sh`, which reads each image module's project dependencies from the build files transitively, plus the build files themselves. Checked on history: a docs-only commit gives none; the SES commit gives notification only; the migration-starter commit, which changed `settings.gradle.kts`, gives all 8; an unknown base gives all.
     - **Build.** Native arm64 runners. Services are pushed with SBOM and provenance, Lambdas without (D15). An existing immutable tag is reused, so a re-run completes. The digest goes to SSM `/twr/dev/images/<module>`.
@@ -1711,6 +1712,7 @@ Working rhythm per slice: **(a) write the module + `plan` → (b) apply in a ses
 - [ ] `session.yml` wrapping `session.sh` (D23) green from a cold session stack; a rollback by digest input exercised
 - [ ] **From here on, foundation is applied only from CI** (D12); local applies stop
 - [ ] `session-reaper.yml` hourly with `expires_at`; `drift.yml` nightly
+  - *`drift.yml` written 2026-12-01, not yet run.* Every night at 03:17 UTC, and on dispatch, it plans foundation as `tf-plan` with `ci-plan.sh`. Drift (exit 2) opens one issue labelled `drift`, or comments on the open one, with the change summary. No drift closes it. A failed plan turns the run red, which emails the owner. It does not share the apply's concurrency group: a queued run there would cancel an apply waiting for approval. A Lambda image update alone means `images.yml` recorded a digest that was never rolled out.
 - **Learn:** OIDC subject scoping, environment approvals, digest promotion
 
 ### 5. Observability + the proof — ≈ $0.30/h
