@@ -125,11 +125,29 @@ data "aws_iam_policy_document" "plan" {
     effect = "Deny"
     actions = [
       "dynamodb:BatchGetItem", "dynamodb:GetItem", "dynamodb:PartiQLSelect", "dynamodb:Query",
-      "dynamodb:Scan", "kms:Decrypt", "logs:FilterLogEvents", "logs:GetLogEvents",
+      "dynamodb:Scan", "logs:FilterLogEvents", "logs:GetLogEvents",
       "logs:StartLiveTail", "logs:StartQuery", "secretsmanager:GetSecretValue",
       "sqs:ReceiveMessage",
     ]
     resources = ["*"]
+  }
+
+  # Every decrypt except Lambda's own, on refresh: GetFunction decrypts a function's
+  # environment with the caller's permissions, and without it returns an error in place of the
+  # variables, so every plan showed each Lambda's environment as changed (found 2026-11-20 on
+  # the first PR plan). Those variables are configuration, already in the state this role
+  # reads; secrets live in Secrets Manager, still denied above (D14).
+  statement {
+    sid       = "NoDecryptExceptLambdaConfiguration"
+    effect    = "Deny"
+    actions   = ["kms:Decrypt"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "kms:ViaService"
+      values   = ["lambda.${var.region}.amazonaws.com"]
+    }
   }
 
   statement {
