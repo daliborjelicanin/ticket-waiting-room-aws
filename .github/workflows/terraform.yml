@@ -160,8 +160,17 @@ jobs:
           fi
           infracost head output --path /w/diff.json --format github-comment --show-skipped \
             --out-file /w/cost.md
-          cat cost.md >> "$GITHUB_STEP_SUMMARY"
-          head/scripts/pr-comment.sh "$PR" infracost cost.md
+          # Infracost's comment shows no prices when nothing changed; the totals are the
+          # number D17 wants on every infra PR. (cost.md belongs to the container's root.)
+          {
+            cat cost.md
+            jq -r '"\n| stack | full month, this PR | base |\n|---|---|---|",
+              (.projects[] | "| \(.name) | $\(.breakdown.totalMonthlyCost // "0" | tonumber | . * 100 | round / 100) | "
+                + (if .pastBreakdown then "$\(.pastBreakdown.totalMonthlyCost // "0" | tonumber | . * 100 | round / 100)" else "–" end) + " |"),
+              "\nUsage-priced resources (Lambda, SQS, DynamoDB on demand, Step Functions) count as $0."' diff.json
+          } > comment.md
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+          head/scripts/pr-comment.sh "$PR" infracost comment.md
 
   apply:
     name: apply foundation
