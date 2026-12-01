@@ -110,6 +110,17 @@ variable "image_digests" {
   }
 }
 
+variable "service_image_overrides" {
+  description = "Per service (seat-inventory, checkout, ...), a digest that wins over image_digests for the service's own image, never its migration task. Set only by session.sh's first stage on a session that is already up: the running services stay on their current images, instead of being destroyed or rolled ahead of the migrations (D23). Empty otherwise."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for d in values(var.service_image_overrides) : can(regex("^sha256:[0-9a-f]{64}$", d))])
+    error_message = "Each override is sha256:<64 hex characters>."
+  }
+}
+
 variable "capacity" {
   description = "FARGATE_SPOT (dev sessions) or FARGATE (the D7 mix: one on-demand task, Spot above it; the proof run)."
   type        = string

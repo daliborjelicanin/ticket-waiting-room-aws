@@ -327,8 +327,9 @@ module "service" {
   name           = "${local.name_prefix}-${each.key}"
   cluster_name   = aws_ecs_cluster_capacity_providers.this[0].cluster_name
   container_name = each.key
-  # By digest, resolved at dispatch by tf-env.sh or the workflow (D15).
-  image_uri = "${local.foundation["ecr/${local.service_repository[each.key]}"]}@${var.image_digests[local.service_repository[each.key]]}"
+  # By digest, resolved at dispatch by tf-env.sh or the workflow (D15). A held service keeps
+  # the image it runs until session.sh's migrations are done (D23); its migration task does not.
+  image_uri = "${local.foundation["ecr/${local.service_repository[each.key]}"]}@${lookup(var.service_image_overrides, each.key, var.image_digests[local.service_repository[each.key]])}"
   cpu       = local.task_cpu[lookup(var.task_size, each.key, "feature")]
   memory    = 1024
 

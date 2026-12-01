@@ -13,6 +13,10 @@
 #      session is reaped too. Running `up` again extends it; that is how a session lives longer.
 #   1. apply data, edge, saga and seat-inventory (it waits for steady state). seat-inventory
 #      goes first because the refund path needs its idempotent confirm before the saga runs.
+#      On a session that is already up (a rollback, an extension), the services already
+#      running are kept in this stage, each held on the digest it runs now: left out, they
+#      would be destroyed until stage 3 (found 2026-12-01), and rolled ahead, they would meet
+#      a schema their migration has not created yet.
 #   2. migrate.sh checkout, then ticketing: the databases and roles exist before their
 #      services start, and a failed migration stops here, before any service sees the schema.
 #   3. apply every service.
@@ -54,17 +58,35 @@ approve=()
 
 stage() { echo; echo "=== session.sh: $*"; }
 
-# apply|destroy, with the toggles and the given services. In CI: -json through tf-log.sh.
+# apply|destroy, with the toggles, the given services and any further -var. In CI: -json
+# through tf-log.sh.
 tf() {
   local cmd=$1 services=$2
+  shift 2
   if [[ "$CI" == true ]]; then
     terraform -chdir="$ROOT" "$cmd" -input=false -lock-timeout=5m -auto-approve -json \
-      "${TOGGLES[@]}" -var "services=$services" "${EXTRA[@]}" | "$HERE/tf-log.sh"
+      "${TOGGLES[@]}" -var "services=$services" "$@" "${EXTRA[@]}" | "$HERE/tf-log.sh"
     return "${PIPESTATUS[0]}"
   fi
-  terraform -chdir="$ROOT" "$cmd" -input=false "${approve[@]}" "${TOGGLES[@]}" -var "services=$services" "${EXTRA[@]}"
+  terraform -chdir="$ROOT" "$cmd" -input=false "${approve[@]}" "${TOGGLES[@]}" -var "services=$services" "$@" "${EXTRA[@]}"
 }
-apply() { tf apply "$1"; }
+apply() { tf apply "$@"; }
+
+# The services this session runs now, from the state (none on a cold start).
+running_services() {
+  terraform -chdir="$ROOT" state list 2>/dev/null |
+    sed -n 's/^module\.service\["\([a-z-]*\)"\]\.aws_ecs_service\.this$/\1/p'
+}
+
+# The digest a running service's task runs (its own container, not the collector sidecar).
+running_digest() {
+  local td
+  td=$(aws ecs describe-services --cluster "twr-${TF_VAR_env:-dev}" --services "twr-${TF_VAR_env:-dev}-$1" \
+    --query 'services[0].taskDefinition' --output text)
+  aws ecs describe-task-definition --task-definition "$td" \
+    --query "taskDefinition.containerDefinitions[?name=='$1'].image | [0]" --output text |
+    grep -o 'sha256:[0-9a-f]\{64\}'
+}
 
 case "$CMD" in
   up)
@@ -85,7 +107,17 @@ print(" ".join(r for r in need if r not in have))')
     stage "expires_at $expires (the reaper destroys the session after it; run up again to extend)"
 
     stage "1/3 data, edge, saga, seat-inventory"
-    apply '["seat-inventory"]'
+    first='["seat-inventory"]' held='{}'
+    mapfile -t running < <(running_services)
+    if ((${#running[@]})); then
+      held=$(for svc in "${running[@]}"; do
+        [[ "$svc" == seat-inventory ]] && continue
+        printf '%s %s\n' "$svc" "$(running_digest "$svc")"
+      done | jq -R -s -c 'split("\n") | map(select(length > 0) | split(" ") | select(length == 2 and .[1] != "") | {(.[0]): .[1]}) | add // {}')
+      first=$(printf '%s\n' seat-inventory "${running[@]}" | sort -u | jq -R -s -c 'split("\n") | map(select(length > 0))')
+      echo "already up: ${running[*]}; held on their running images until the migrations: $(jq -r 'keys | join(", ")' <<<"$held")"
+    fi
+    apply "$first" -var "service_image_overrides=$held"
 
     stage "2/3 migrations"
     "$HERE/migrate.sh" checkout
