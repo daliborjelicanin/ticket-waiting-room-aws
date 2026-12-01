@@ -201,8 +201,9 @@ afterwards (`scripts/invariants.sh` — the "0 double-sold seats" line). k6 runs
   zero IntelliJ problems across every `.tf` file and a `plan` read before reporting done
 
 Not yet added (deliberately deferred until the relevant phase/work needs them):
-Jib/`bootBuildImage` config; `session.yml`, `session-reaper.yml` and `drift.yml` (slice 4).
-`images.yml` builds the images and `terraform.yml` plans and applies foundation;
+Jib/`bootBuildImage` config; `session.yml` and `session-reaper.yml` (slice 4).
+`images.yml` builds the images, `terraform.yml` plans and applies foundation, and `drift.yml`
+plans it nightly;
 `session` is still applied from the owner's machine with `session.sh`. Docker packaging is hand-written per module — see `seat-inventory-service/Dockerfile` (Fargate service) and
 `hold-cleanup-lambda/Dockerfile` (Lambda container image).
 
