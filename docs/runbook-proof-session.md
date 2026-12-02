@@ -77,6 +77,9 @@ load-test/scripts/waf-logs.sh <the start time it printed>
 provider), send one buyer-entry request with a browser User-Agent to the invoke URL
 (`terraform -chdir=infra/live/session output -raw invoke_url`, copied by hand, not saved), then
 read `waf-logs.sh` for `AWSManagedRulesAnonymousIpList`.
+*2026-12-02:* a Fargate task sending out through the session NAT is **not** a substitute: the
+NAT's address is not on the list, so the rule is evaluated and does not match. Use an address
+that is (CloudShell's, a VPN or Tor exit), or record the rule as evaluated only.
 
 **Pass:** BLOCKs under `bot-control/…`, `credential-guard`, `flood-guard` and
 `anonymous-ip/…`, each on `POST /events/{id}/queue`, and no buyer rule on any other path.

@@ -170,7 +170,11 @@ print(" ".join(r for r in need if r not in have))')
     fi
 
     stage "destroy"
-    tf destroy "$ALL_SERVICES"
+    # -refresh=false: destroy otherwise plans the current config first, with the defaults, and
+    # the provider refuses a capacity change on that plan ("force_new_deployment should be
+    # true"), so a session applied with capacity=FARGATE could not be destroyed, or reaped,
+    # without repeating its -vars (found 2026-12-02). The state is enough to delete from.
+    tf destroy "$ALL_SERVICES" -refresh=false
     aws ssm delete-parameter --name "$EXPIRES_PARAM" 2>/dev/null || true
     stage "sweep"
     swept=0

@@ -669,6 +669,8 @@ record what that review changed and why, and stay as the reasoning.
   - Spike in slice 5: measure start-up with and without it.
   - Adopt it only if the gain is real on 0.5 vCPU. The Lambdas' INIT (retro §9) is the same
     lever, worth the same measurement.
+  - *2026-12-02:* faster by a third locally, Fargate production baseline 10.7–37.3 s; the AOT
+    image's Fargate run and the decision move to Phase 3 (`docs/spike-aot-cache.md`).
 - *Review: container hardening.* These are the trivy defaults, and a reviewer checks them first:
   - a non-root user (already done: `USER app`);
   - `readonlyRootFilesystem = true`, with a small writable `/tmp` volume for Tomcat;
@@ -1155,6 +1157,7 @@ or ruleset**.* Both facts change this entry.
     deterministic names (D25), it lives in foundation and fills whenever a session runs.
   - The Logs Insights queries the runbooks use become `aws_cloudwatch_query_definition`s (free).
   - The collector gets `detailed_metrics: true` for server-side p99 (retro §7).
+    *2026-12-02: it did not give a p99 (slice 5); the exponential-histogram fix moves to Phase 3.*
 - *Built 2026-11-16, two differences from the text above.* (1) The fifth DLQ is the SNS
   subscription's own (`<topic>-to-<queue>-dlq`), which did not exist yet: without it SNS
   discards what it cannot deliver. It is in `modules/messaging`. (2) The admission-publish alarm
@@ -1725,8 +1728,13 @@ Working rhythm per slice: **(a) write the module + `plan` → (b) apply in a ses
 - **Learn:** OIDC subject scoping, environment approvals, digest promotion
 
 ### 5. Observability + the proof — ≈ $0.30/h
-- [ ] Alarms **delivered to the inbox** (not just in ALARM state) for a forced DLQ message, a forced saga failure and a stopped consumer (D16)
-  - *Built 2026-12-01, not yet run.*
+- [x] Alarms **delivered to the inbox** (not just in ALARM state) for a forced DLQ message, a forced saga failure and a stopped consumer (D16)
+  - **Run 2026-12-02 (proof session):**
+    - **DLQ** (`alarm-drill.sh dlq`): ALARM 2 min after the message, OK 4 min after the purge. Both emails arrived.
+    - **Stopped consumer** (`alarm-drill.sh consumer`, issuance at 0 tasks): ALARM after 4 min (3× the visibility timeout), OK 6 min after the restore. Both emails arrived.
+    - **Saga** (after the fix below): a `tok_refund_error` purchase entered `… RefundSucceeded NeedsHumanRefundFailed RefundFailed`. `twr-dev-saga-needs-human` went to ALARM about 1.5 min later, and its SNS action ran on the same topic and subscription as the two above. A `tok_decline` purchase never entered a `NeedsHuman*` state.
+    - The 10 session alarms were armed by `session.sh up` on every re-apply after the fix, with no false emails.
+  - *Built 2026-12-01.*
     - **The saga alert is an alarm on a metric the saga publishes itself** (foundation, `saga-needs-human`). The saga has eight Fail states, and four are ordinary outcomes of a race (`SeatUnavailable`, `PaymentFailed`, `PurchaseRefunded`, `NotAdmitted`), so an alarm on `ExecutionsFailed` would page on every lost seat.
       - *First built as an EventBridge rule matching the error name in the execution status event. At the proof session (2026-12-02) it never fired:* a temporary capture of the real events showed `"error": null`. The saga is CMK-encrypted (D11), and EventBridge then receives no execution data, the error included (the logs carry none either, `include_execution_data = false`). AWS's own pattern test matched the documented event shape, so only the real event showed it.
       - **Now:** a `NeedsHuman*` Task in front of each of the four human Fail states publishes `SagaNeedsHuman` (`TicketWaitingRoom/Saga`, plus a `FailState` dimension) through the native CloudWatch integration, catches its own failure, and fails exactly as before. The saga role may `PutMetricData` in that namespace only, and the alarm emails ALARM and OK like the others. The contract tests (checkout 4, ticket-issuance 2) and the saga module's 8 pass.
@@ -1736,26 +1744,45 @@ Working rhythm per slice: **(a) write the module + `plan` → (b) apply in a ses
       - **Three fired at creation:** CloudWatch evaluates a new alarm over minutes before its metric existed.
       - **Fix:** session alarms are created with their actions off (`ignore_changes`, so a re-apply never disarms them), and `session.sh up` arms them once all have settled to OK after the smoke test (4 module tests).
     - **`infra/scripts/alarm-drill.sh dlq|consumer|saga`** forces each symptom and restores it.
-- [ ] Reconciliation as a one-off ECS task (private RDS, `twr-dev-` names, read-only role), wired as the last step before destroy; `load-test/README.md` updated (D16)
-  - *Built 2026-12-01, not yet run.* The new `reconciliation-task` module (plain Java) runs `invariants.sh`'s queries unchanged, per event, plus a DynamoDB SOLD count.
+- [x] Reconciliation as a one-off ECS task (private RDS, `twr-dev-` names, read-only role), wired as the last step before destroy; `load-test/README.md` updated (D16)
+  - **Run 2026-12-02** (`session.sh down`, 50 s): the load-test event held (SOLD 10 = PAID 10 = CAPTURED 10 = tickets 10). The three `tok_refund_error` drill events were reported VIOLATED, with a WARN that a refund is owed and not completed. That is the correct verdict: a RefundFailed drill leaves money captured for a seat not sold, which is the human's job the alarm announces. `down` failed as designed, after the destroy.
+    - *Found by it:* the first `down` failed in the destroy itself. `terraform destroy` plans the current config before deleting, with the defaults, and the provider refuses the capacity change on that plan (`force_new_deployment should be true when capacity_provider_strategy is being updated`). A session applied with `capacity=FARGATE` therefore could not be destroyed, or reaped, without repeating its `-var`s. The destroy now runs with `-refresh=false`, deleting from the state.
+  - *Built 2026-12-01.* The new `reconciliation-task` module (plain Java) runs `invariants.sh`'s queries unchanged, per event, plus a DynamoDB SOLD count.
     - **Login:** it uses `reconcile_app`. The migration-starter gained an optional reader role, created by both migrations with `SELECT` only, from a third RDS secret.
     - **IAM:** its task role may only `dynamodb:Query` the seat table.
     - **Wiring:** `infra/scripts/reconcile.sh` runs it, and `session.sh down` runs that before the destroy. The destroy happens either way; a violation fails `down`.
     - **Tests:** 10, 4 of them against the services' real Flyway migrations (clean holds; double-sold and capture-without-ticket are caught), plus 3 new reader tests in `MigrateProfileIT`. Guards were checked by mutation: a widened reader grant, and a held-capture query without its refund clause.
     - **Docs:** `load-test/README.md`; `invariants.sh` is now a wrapper.
     - **Foundation plan:** 13 to add, 4 to change, 0 to destroy.
-- [ ] Collector `detailed_metrics` → server-side p99 on the dashboard
-  - *Built 2026-12-01, not yet run:* `detailed_metrics: true` in the collector config. The latency widget gains p99 for hold, charge and queue join, and the charge widget gains the refund outcomes (the dashboard refund counter carried from slice 3).
-- [ ] **WAF proof:** each buyer rule blocks targeted requests under its own label; Bot Control enforced (D6)
+- [ ] Collector `detailed_metrics` → server-side p99 on the dashboard — **did not work; moved to Phase 3 (2026-12-02)**
+  - *Run 2026-12-02:* the p99 widgets read 0. The raw EMF records still carry `Min 0, Max 0, Count, Sum` for `http.server.requests`: a statistic set, from which CloudWatch computes an average (646 ms for the 190 losing holds, correct) but no percentile. In `awsemf`, `detailed_metrics` keeps the population of *Summary* metrics, and Micrometer exports explicit-bucket *histograms*, which awsemf still writes as statistic sets. The likely fix is Micrometer's base-2 exponential histogram over OTLP, which awsemf writes as `Values`/`Counts`. That needs a session to verify, so it goes to Phase 3 with the load-test harness. k6's client-side p99 stands meanwhile.
+  - *Built 2026-12-01:* `detailed_metrics: true` in the collector config. The latency widget gains p99 for hold, charge and queue join, and the charge widget gains the refund outcomes (the dashboard refund counter carried from slice 3).
+- [x] **WAF proof:** each buyer rule blocks targeted requests under its own label; Bot Control enforced (D6) — three of four; anonymous-ip evaluated but unmatched
+  - **Run 2026-12-02** (`waf-proof.sh`, the allow-list dropped first; `waf-logs.sh`): 1018 requests. BLOCK 5 `bot-control/CategoryHttpLibrary` (curl), 10 `credential-guard` (after 30 in a minute on one header), 10 `flood-guard` (after 300 in a minute from one address). Every block was on `POST /events/{id}/queue` and none on another path. The flood phase first stayed under the limit sending serially, and now sends each second's batch in parallel.
+  - **anonymous-ip:** no CloudShell was at hand, so a throwaway Fargate task sent three buyer-entry requests out through the session NAT (an AWS address). WAF evaluated `AWSManagedRulesAnonymousIpList` on them and it did not match: the NAT's address is not on the list, and Bot Control labelled it only `signal:cloud_service_provider:aws`. The rule is wired and evaluated on the right requests. A positive block needs an address on AWS's list (VPN, Tor or a listed host), which this proof does not have.
   - *Scripts 2026-12-01:* `load-test/scripts/waf-proof.sh` sends targeted requests at bot, credential and flood; `waf-logs.sh` attributes each block by rule and label. anonymous-ip is probed from CloudShell (`docs/runbook-proof-session.md` §3). Bot Control is already enforced in code (`override_action none`, COMMON).
-- [ ] **Concurrency proof:** load test with the runner allow-listed for the run (D6), 0.5 vCPU / 1 GB, `FARGATE` base 1 + Spot, scheduled scale-up before start, target tracking observed, readiness-gated ALB
+- [x] **Concurrency proof:** load test with the runner allow-listed for the run (D6), 0.5 vCPU / 1 GB, `FARGATE` base 1 + Spot, scheduled scale-up before start, target tracking observed, readiness-gated ALB
+  - **Run 2026-12-02**, proof size, `FARGATE` (base 1 on-demand, Spot above):
+
+    | Run | Tasks | Won / lost / unexpected | Winners p50 / p99 | Losers p50 / p99 |
+    |---|---|---|---|---|
+    | Seat race, 200 VUs on 10 seats | 1 | 10 / 190 / 0 | 457 / 892 ms | 2351 / 3839 ms (threshold crossed) |
+    | Seat race, same | 2 (AZ a on-demand, AZ b Spot) | 10 / 190 / 0 | 401 / 575 ms | 703 / 1366 ms |
+    | Purchase race, 50 buyers on 10 seats | 2 | 50 admitted, 10 won, 40 lost, 0 unsettled | accept p99 218 ms, end to end p99 7.2 s | — |
+
+    - `seat-holds.sh` showed every seat held exactly once after both seat races.
+    - **Scaling:** the scheduled action set seat-inventory and checkout to min 2 / max 4 at 21:27 UTC, and both had two healthy ALB targets by 21:28:54. Target tracking was in place but did not move: each race is a few seconds of load, too short to shift a per-minute `ALBRequestCountPerTarget` average. That is the reason for scaling on a schedule before an on-sale.
   - *Ready 2026-12-01:* the session gains a `scheduled_scaling` input per service (the module already had it). Capacity mix, proof size, allow-list and the readiness health check were already in place. The run is `docs/runbook-proof-session.md` §1 and §4.
-- [ ] Spike: JDK AOT cache start-up, with and without, on 0.5 vCPU (D7)
+- [ ] Spike: JDK AOT cache start-up, with and without, on 0.5 vCPU (D7) — **Fargate half moved to Phase 3 (2026-12-02)**
+  - *Fargate baseline 2026-12-02* (production image, arm64, 0.5 vCPU, `startup-times.sh`): seat-inventory's Spring context starts in **10.7–20.6 s** (4 tasks), and checkout's in **22.4–37.3 s** (4 tasks). That is slower than the local runs, so the gain matters more there, not less.
+  - *Not measured:* the AOT image has to be trained on arm64, and the owner's laptop is amd64 with no emulation registered. A cache trained under QEMU might also be refused on Graviton. Building it on `images.yml`'s native arm64 runner is the route, and it moves to Phase 3 with the decision. Until then `images.yml` builds the production `Dockerfile` only.
   - *Local result 2026-12-01* (`docs/spike-aot-cache.md`): `seat-inventory-service/Dockerfile.aot`, under `--cpus=0.5 --memory=1g`, starts Spring in **6.5–7.3 s against 9.7–10.8 s**, about a third faster.
     - **To load at all, the cache needed:** the GC pinned (Serial) in training and at run time; training with the task's memory (`MaxRAM=1g`); and AOT class linking off. With linking on, Temurin 26.0.2's cache fails with an `InternalError` at start-up.
     - **Still to do:** the Fargate arm64 numbers (runbook §5); the decision waits for them.
-- [ ] Verify: `invariants.sh` → SOLD = PAID = CAPTURED = tickets, **0 double-sold**
+- [x] Verify: `invariants.sh` → SOLD = PAID = CAPTURED = tickets, **0 double-sold**
+  - **2026-12-02:** `invariants.sh buy-…` gave `SOLD 10 = PAID 10 = CAPTURED 10 = tickets 10`, `RESULT: 0 double-sold seats`, and the reconciliation at `down` repeated it.
 - **Learn:** what the second task and the second AZ do to the losers' p99
+  - **Answer (2026-12-02):** the losers' p99 fell from 3.84 s to 1.37 s (2.8×) and the median from 2.35 s to 0.70 s. With one task, 190 losers queue behind one 0.5 vCPU, and a lost race costs as much as a won one (the conditional write fails at DynamoDB, but the request has already waited for a thread). A second task in a second AZ halves the queue and more: the winners' p99 fell too (892 to 575 ms). A loser stops being slow once there is somewhere else to wait, and the lock itself never was the slow part. Phase 1's losers' p99 on one task was 5.0 s.
 
 ### 6. Open functional work — session-sized
 - [ ] D18 spike: `TransactWriteItems` via the `$connect` service integration, refused handshake on a cancelled transaction; then the socket-ticket endpoint + race test + route throttling

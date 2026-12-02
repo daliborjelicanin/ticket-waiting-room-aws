@@ -35,16 +35,25 @@ Measured by Spring Boot's own line, `Started … in X seconds (process running f
 
 About **a third faster** (median 10.0 s to 6.7 s), for an 85 MB larger image.
 
-**On Fargate, 0.5 vCPU / 1 GB, arm64:** *to be measured* (load-test/README.md, the proof
-session): push the AOT image for seat-inventory under its own tag, run it through
-`session.yml`'s `seat-inventory-service` digest input, and compare with the production image:
+**On Fargate, 0.5 vCPU / 1 GB, arm64, production image only** (the proof session, 2026-12-02,
+`infra/scripts/startup-times.sh`):
 
-```bash
-infra/scripts/startup-times.sh seat-inventory <session start, UTC>
-```
+| Service | Spring context, per task | JVM running for |
+|---|---|---|
+| seat-inventory | 10.7 / 13.2 / 14.4 / 20.6 s | 11.7 / 14.3 / 15.4 / 22.5 s |
+| checkout | 22.4 / 22.6 / 25.2 / 37.3 s | 23.5 / 23.8 / 26.6 / 39.4 s |
+
+Graviton at 0.5 vCPU is slower than the laptop's half core, so a third off is worth more there.
+
+**The AOT image on Fargate was not measured.** The cache has to be trained on the architecture it
+runs on, and the owner's laptop is amd64 with no arm64 emulation registered. A cache trained
+under QEMU could also be refused on Graviton (it records the CPU's features), which would measure
+the emulator rather than the cache. The route is a native build on `images.yml`'s arm64 runner.
 
 ## Decision
 
-Pending the Fargate numbers. If the third holds on Graviton at 0.5 vCPU, adopt it for the
-five services (the same three flags), and measure the Lambdas' INIT the same way (retro §9).
-Until then `images.yml` builds the production `Dockerfile` only.
+**Deferred to Phase 3 (2026-12-02).** The local third and the slow Fargate baseline both argue
+for it, but D7 adopts it only on a Fargate measurement. In Phase 3, build `Dockerfile.aot` on
+the arm64 runner, run seat-inventory on it for one session, and compare with the table above. If
+the third holds, adopt it for the five services (the same three flags) and measure the Lambdas'
+INIT the same way (retro §9). Until then `images.yml` builds the production `Dockerfile` only.
