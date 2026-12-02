@@ -17,9 +17,16 @@ cd "$(git rev-parse --show-toplevel)"
 modules=$(sed -n 's/^ *"\([a-z0-9-]*\)",\{0,1\}$/\1/p' settings.gradle.kts)
 images=$(for m in $modules; do [[ -f "$m/Dockerfile" ]] && echo "$m"; done)
 
-# A Lambda image is built differently (no attestations: Lambda takes a single manifest, D15);
-# the module names say which is which (D25).
-kind_of() { [[ "$1" == *-lambda ]] && echo lambda || echo service; }
+# How each image is built, by module name (D25): a Lambda gets no attestations (Lambda takes a
+# single manifest, D15); a one-off ECS task (reconciliation) is staged like a Lambda but run by
+# ECS, which takes the index; a service is a Spring Boot jar.
+kind_of() {
+  case "$1" in
+    *-lambda) echo lambda ;;
+    *-task) echo task ;;
+    *) echo service ;;
+  esac
+}
 
 # The module and every project it depends on, transitively.
 closure() {

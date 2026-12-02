@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1
+
+# Slice 5 spike (D7): the production Dockerfile beside it, plus a JDK AOT cache (JEP 514/515,
+# Project Leyden) recorded by a training run at build time. Built by hand for the measurement
+# only (docs/spike-aot-cache.md); images.yml keeps building ./Dockerfile until the numbers say
+# otherwise. Same base, same layers, same user: the cache is the only difference.
+FROM eclipse-temurin:26-jre AS extract
+WORKDIR /build
+COPY build/libs/seat-inventory-service.jar app.jar
+RUN java -Djarmode=tools -jar app.jar extract --layers --destination extracted
+
+FROM eclipse-temurin:26-jre
+WORKDIR /app
+RUN groupadd --system --gid 1001 app \
+ && useradd --system --uid 1001 --gid app --no-create-home app
+COPY --from=extract --chown=app:app /build/extracted/dependencies/ ./
+COPY --from=extract --chown=app:app /build/extracted/spring-boot-loader/ ./
+COPY --from=extract --chown=app:app /build/extracted/snapshot-dependencies/ ./
+COPY --from=extract --chown=app:app /build/extracted/application/ ./
+
+# The training run: start the application exactly as the ENTRYPOINT does, stop it once the
+# context has refreshed (Boot's spring.context.exit), and let the JVM write what it loaded,
+# linked and profiled into app.aot. Every property has a local default (application.yml), so
+# nothing here reaches AWS; the issuer is a placeholder because security-starter requires one
+# and fetches its keys only for the first token, which a training run never sees. The cache is
+# only valid for this JDK and this classpath, which is why it is made here, in the final
+# image, and not copied in. The GC is pinned in both: the cache holds GC-specific state, and
+# the JVM picks G1 on the build host but Serial on a 0.5 vCPU task (found 2026-12-01: an
+# unpinned cache failed to load with an InternalError at start-up). MaxRAM=1g trains with the
+# task's heap (768 MB at 75%), so the compressed-pointer layout matches. AOT class linking
+# (JEP 515) is off: on Temurin 26.0.2 a linked cache of this application fails to load
+# ("InternalError ... loading aot-linked classes"), even with an identical command line; the
+# class-loading cache (JEP 514) alone loads and is where the gain was measured.
+RUN COGNITO_ISSUER_URI=https://issuer.invalid/aot-training \
+    java -XX:+UseSerialGC -XX:MaxRAM=1g -XX:-AOTClassLinking -XX:AOTCacheOutput=app.aot -XX:MaxRAMPercentage=75.0 -Dspring.context.exit=onRefresh -jar app.jar \
+ && chown app:app app.aot
+
+VOLUME ["/tmp"]
+USER app
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:+UseSerialGC", "-XX:AOTCache=app.aot", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]

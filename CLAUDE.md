@@ -128,13 +128,24 @@ it diffs as text.
   afford the SDK's own `JsonWriter` for its outbound frame instead of formatting a string by
   hand. See `docs/runbook-hold-cleanup.md`, `docs/runbook-qr-generation.md` and
   `docs/runbook-websocket-queue.md`.
+- `reconciliation-task` — plain `java`, a one-off ECS task (D16): the project's invariant
+  across DynamoDB and both databases (SOLD = PAID = held captures = tickets per event, 0
+  double-sold), run by `infra/scripts/reconcile.sh` as the last step of every session, before
+  the destroy, and exiting 0, 1 (violated) or 2. It logs in as the read-only `reconcile_app`
+  role that both migrations grant `SELECT` (`migration-starter`'s `migrate.reader-role`).
+  Packaged like the Lambdas (a staged `lib/`, no Spring); `images.yml` builds a `*-task`
+  module with attestations, since ECS accepts an image index. See its `ARCHITECTURE.md`.
 
 ### Load test
 
 `load-test/` holds the slice-7 proof: two k6 scenarios (`k6/seat-race.js`,
 `k6/purchase-race.js`) that race real buyers for the same seats through the edge, and the
 scripts that create Cognito test users, mint their tokens, and check the data stores
-afterwards (`scripts/invariants.sh` — the "0 double-sold seats" line). k6 runs from the
+afterwards: the "0 double-sold seats" line is the reconciliation task
+(`infra/scripts/reconcile.sh`, which every `session.sh down` runs first), and
+`scripts/invariants.sh <event>` runs it for one event. Slice 5's WAF proof is
+`scripts/waf-proof.sh` with `scripts/waf-logs.sh`; the whole proof session is
+`docs/runbook-proof-session.md`. k6 runs from the
 `grafana/k6` image; see `load-test/README.md`. Tokens and results are gitignored.
 
 ### Build Commands
@@ -154,6 +165,18 @@ afterwards (`scripts/invariants.sh` — the "0 double-sold seats" line). k6 runs
   — the whole session in D23's order: apply data, edge, saga and seat-inventory; `migrate.sh`
   both databases; apply every service. `down` destroys and runs the sweep. Each apply asks
   for approval unless `AUTO_APPROVE=1`. See `docs/runbook-session.md`
+- `infra/scripts/reconcile.sh` (`EVENT_IDS=e1,e2` optional; after `source infra/scripts/tf-env.sh`,
+  session up with `enable_db`) — the reconciliation task: one line per event, `RESULT`, and its
+  exit code (0 holds, 1 violated, 2 could not check, 3 never ran). `session.sh down` runs it
+  before the destroy, which happens either way; a violation fails `down` after it
+- `infra/scripts/alarm-drill.sh dlq|consumer|saga` (owner's shell) — forces a DLQ message, a
+  stopped consumer, or prints the `RefundFailed` recipe; waits for the alarm and restores. The
+  proof is the ALARM and OK emails (D16). See `docs/runbook-alarms.md`
+- `load-test/scripts/waf-proof.sh [bot|credential|flood]` then, ~5 minutes later,
+  `load-test/scripts/waf-logs.sh <since>` — targeted requests at each WAF buyer rule, and each
+  request's final action and deciding rule from the WAF logs (no client address)
+- `infra/scripts/startup-times.sh <service> <since>` — Spring's start time per task with the
+  image it ran (the AOT cache spike, `docs/spike-aot-cache.md`)
 - `infra/scripts/smoke.sh` (with the session root initialised) — read-only: every session ECS
   service running, and an anonymous GET per HTTP route answering 401 through the edge (the
   service's own JWT check, so the request crossed API Gateway, WAF, the VPC link and the

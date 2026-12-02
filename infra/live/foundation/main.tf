@@ -29,7 +29,7 @@ locals {
     queue-notifier = "${local.name_prefix}-queue-notifier"
   }
 
-  ecs_services = ["waiting-room", "seat-inventory", "checkout", "issuance", "notification", "migrate"]
+  ecs_services = ["waiting-room", "seat-inventory", "checkout", "issuance", "notification", "migrate", "reconcile"]
 
   log_groups = {
     ecs      = { for s in local.ecs_services : s => "/twr/${var.env}/ecs/${s}" }
@@ -54,6 +54,8 @@ locals {
     service_secret_names = {
       checkout  = "${local.name_prefix}/db/checkout_app"
       ticketing = "${local.name_prefix}/db/ticketing_app"
+      # The reconciliation's read-only login (D16): SELECT on both databases, set by each migration.
+      reconcile = "${local.name_prefix}/db/reconcile_app"
     }
   }
 }
@@ -181,6 +183,7 @@ module "ecr" {
     "hold-cleanup-lambda",
     "qr-generation-lambda",
     "queue-socket-lambda",
+    "reconciliation-task",
   ]
   # The ECS collector sidecar, through the registry's cache: its layers then skip the NAT.
   public_mirrors = [local.collector_image_path]

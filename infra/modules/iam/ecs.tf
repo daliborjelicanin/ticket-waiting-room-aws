@@ -17,8 +17,16 @@ locals {
     # their secrets, so it reads both and the master (D10, D13).
     migrate = {
       repositories = ["checkout-payment-service", "ticket-issuance-service"]
-      secrets      = ["checkout", "ticketing"]
+      secrets      = ["checkout", "ticketing", "reconcile"]
       rds_master   = true
+      collector    = false
+    }
+    # The session's last step (D16): counts the seat table and reads both databases as the
+    # read-only role. Never the master, and nothing it could write with.
+    reconcile = {
+      repositories = ["reconciliation-task"]
+      secrets      = ["reconcile"]
+      rds_master   = false
       collector    = false
     }
   }
@@ -61,6 +69,15 @@ data "aws_iam_policy_document" "seat_inventory" {
   statement {
     sid       = "SeatTable"
     actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"]
+    resources = [var.seat_table_arn]
+  }
+}
+
+# Counting SOLD seats: Query on the seat table, and no other call on it or anything else.
+data "aws_iam_policy_document" "reconcile" {
+  statement {
+    sid       = "CountSeats"
+    actions   = ["dynamodb:Query"]
     resources = [var.seat_table_arn]
   }
 }
@@ -164,6 +181,7 @@ locals {
     issuance       = [data.aws_iam_policy_document.issuance.json]
     notification   = [data.aws_iam_policy_document.notification.json]
     migrate        = [] # Flyway over a password; nothing in AWS
+    reconcile      = [data.aws_iam_policy_document.reconcile.json]
   }
 }
 

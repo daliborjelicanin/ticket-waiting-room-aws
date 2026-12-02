@@ -83,6 +83,36 @@ final class DatabaseRoles {
         log.info("Granted {} DML on the tables and sequences of schema public", role);
     }
 
+    /**
+     * Before Flyway, on the maintenance database: the read-only role exists with its secret's
+     * password, may log in and connect to this database, and nothing more (D16). It is one role
+     * for both databases, so the two migrations re-assert it in turn; a duplicate create from a
+     * migration started at the same moment is accepted like the service role's.
+     */
+    static void prepareReader(Connection maintenance, String database, String role, String password) throws SQLException {
+        if (createUnlessPresent(maintenance, DUPLICATE_OBJECT,
+                "CREATE ROLE %I LOGIN NOCREATEDB NOCREATEROLE PASSWORD %L", role, password)) {
+            log.info("Created reader role {}", role);
+        } else {
+            execute(maintenance, "ALTER ROLE %I LOGIN NOCREATEDB NOCREATEROLE PASSWORD %L", role, password);
+            log.info("Reader role {} exists; password set from its secret", role);
+        }
+        execute(maintenance, "GRANT CONNECT ON DATABASE %I TO %I", database, role);
+    }
+
+    /**
+     * After Flyway, on the service's database: {@code SELECT} on every table, this migration's
+     * and the next one's, and nothing else. Reconciliation reads the money and the tickets; a
+     * read-only login cannot change them, whatever its code does.
+     */
+    static void grantReader(Connection database, String role, String historyTable) throws SQLException {
+        execute(database, "GRANT USAGE ON SCHEMA public TO %I", role);
+        execute(database, "GRANT SELECT ON ALL TABLES IN SCHEMA public TO %I", role);
+        execute(database, "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO %I", role);
+        execute(database, "REVOKE ALL ON TABLE public.%I FROM %I", historyTable, role);
+        log.info("Granted reader {} SELECT on the tables of schema public", role);
+    }
+
     /** Runs the statement; {@code false} if it failed only because the object already exists. */
     private static boolean createUnlessPresent(Connection connection, String duplicateState, String template,
                                                String... arguments) throws SQLException {

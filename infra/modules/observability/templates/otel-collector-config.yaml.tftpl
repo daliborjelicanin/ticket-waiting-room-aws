@@ -28,6 +28,10 @@ exporters:
     # observation is swallowed as the baseline: a 20-way race whose increments all land in one
     # step then exports as 0. Keep that first value.
     retain_initial_value_of_delta_metric: true
+    # Histograms (every Micrometer timer, http.server.requests included) go out as value/count
+    # distributions instead of min/max/sum/count, so CloudWatch computes percentiles: the
+    # dashboard's server-side p99 (retro §7). Same metrics, same dimensions, no extra series.
+    detailed_metrics: true
 
 service:
   extensions: [health_check]

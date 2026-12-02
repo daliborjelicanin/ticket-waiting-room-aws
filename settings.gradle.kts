@@ -17,4 +17,5 @@ include(
     "hold-cleanup-lambda",
     "qr-generation-lambda",
     "queue-socket-lambda",
+    "reconciliation-task",
 )

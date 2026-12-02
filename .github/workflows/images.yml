@@ -83,8 +83,8 @@ jobs:
       # Tests ran in ci.yml on the same commit; this job only packages.
       - name: Package
         run: |
-          if [[ "$KIND" == lambda ]]; then
-            ./gradlew ":$MODULE:build" -x test        # stages build/lambda/lib for the Dockerfile
+          if [[ "$KIND" == lambda || "$KIND" == task ]]; then
+            ./gradlew ":$MODULE:build" -x test        # stages build/{lambda,task}/lib for the Dockerfile
           else
             ./gradlew ":$MODULE:bootJar"
           fi

@@ -138,3 +138,25 @@ run "a_database_name_that_needs_quoting_is_refused" {
 
   expect_failures = [var.database]
 }
+
+# D16: with the reconcile secret, the migration also maintains the read-only role it names;
+# without it, the four secrets above and nothing else.
+run "the_reconcile_secret_names_the_reader" {
+  command = plan
+
+  variables {
+    reader_secret_arn = "arn:aws:secretsmanager:eu-central-1:aws:secret:twr-test/db/reconcile_app-AbCdEf"
+  }
+
+  assert {
+    condition = jsonencode({ for s in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].secrets : s.name => s.valueFrom }) == jsonencode({
+      DB_PASSWORD             = "${var.master_secret_arn}:password::"
+      DB_USERNAME             = "${var.master_secret_arn}:username::"
+      MIGRATE_APP_PASSWORD    = "${var.app_secret_arn}:password::"
+      MIGRATE_APP_ROLE        = "${var.app_secret_arn}:username::"
+      MIGRATE_READER_PASSWORD = "${var.reader_secret_arn}:password::"
+      MIGRATE_READER_ROLE     = "${var.reader_secret_arn}:username::"
+    })
+    error_message = "MIGRATE_READER_* from the reconcile secret, beside the four."
+  }
+}

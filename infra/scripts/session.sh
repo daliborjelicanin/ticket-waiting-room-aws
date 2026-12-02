@@ -21,7 +21,9 @@
 #      services start, and a failed migration stops here, before any service sees the schema.
 #   3. apply every service.
 #   4. smoke.sh: every service running, each HTTP route answering 401 through the edge.
-# down: destroy, delete expires_at, run the account sweep.
+# down: reconcile.sh (the invariant across the three stores, D16), destroy, delete expires_at,
+#   run the account sweep. The destroy happens whatever the reconciliation says; a violated
+#   invariant (or one that could not be checked) still fails the run, after the destroy.
 # Each apply asks for approval; AUTO_APPROVE=1 skips that (session.yml, the reaper).
 #
 # In GitHub Actions (session.yml, session-reaper.yml) the role's credentials stand in for the
@@ -133,15 +135,29 @@ print(" ".join(r for r in need if r not in have))')
     [[ "$CI" == true ]] || echo "edge: terraform -chdir=infra/live/session output -raw invoke_url"
     ;;
   down)
+    reconciled=0
+    if aws ecs describe-task-definition --task-definition "twr-${TF_VAR_env:-dev}-reconcile" >/dev/null 2>&1; then
+      stage "reconcile"
+      "$HERE/reconcile.sh" || reconciled=$?
+    else
+      stage "reconcile: skipped (no reconcile task definition: no database, or the image not pushed)"
+    fi
+
     stage "destroy"
     tf destroy "$ALL_SERVICES"
     aws ssm delete-parameter --name "$EXPIRES_PARAM" 2>/dev/null || true
     stage "sweep"
+    swept=0
     if [[ "$CI" == true ]]; then
-      "$HERE/../../scripts/teardown-sweep.sh" 2>&1 | "$HERE/mask-ids.sh"
-      exit "${PIPESTATUS[0]}"
+      "$HERE/../../scripts/teardown-sweep.sh" 2>&1 | "$HERE/mask-ids.sh" || swept=$?
+    else
+      "$HERE/../../scripts/teardown-sweep.sh" || swept=$?
     fi
-    "$HERE/../../scripts/teardown-sweep.sh"
+    if ((reconciled != 0)); then
+      stage "down, but the reconciliation FAILED (exit $reconciled): read its report above"
+      exit "$reconciled"
+    fi
+    exit "$swept"
     ;;
   *)
     echo "usage: session.sh up|down [-- <terraform args>]" >&2

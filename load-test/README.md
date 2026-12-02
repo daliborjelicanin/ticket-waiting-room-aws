@@ -14,7 +14,10 @@ in `docs/runbook-load-test.md`; this is the mechanics.
 | `scripts/mint-tokens.sh N` | operator + N customer token pairs (`0`: the operator alone) → `.tokens.json` (gitignored, valid ~1 h) |
 | `scripts/seat-holds.sh <event> <seats>` | scenario A's check in the table: every seeded seat HELD exactly once, with its one `holdId`, and nothing else (compare with k6's `holds_won`) |
 | `scripts/cognito-env.sh` | sourced, not run: the Phase 2 pool, clients and token URL from SSM, and the `ops` secret from Cognito, into the shell only |
-| `scripts/invariants.sh <event>` | *Phase 1, until slice 5's reconciliation task (D16):* **the "0 double-sold seats" check**: seats SOLD = orders PAID = payments CAPTURED = tickets; no seat with two PAID orders or two tickets; no CAPTURED on a non-PAID order; no order with two live payments |
+| `infra/scripts/reconcile.sh` (`EVENT_IDS=…` optional) | **the "0 double-sold seats" check** (D16), as a one-off ECS task inside the VPC (`reconciliation-task`): seats SOLD = orders PAID = payments CAPTURED = tickets per event; no seat with two PAID orders or two tickets; no capture on the wrong order state; no order with two live payments, no payment refunded twice. Exit 0, 1 (violated) or 2. `session.sh down` runs it before every destroy |
+| `scripts/invariants.sh <event>` | the same check for one event: a wrapper that runs `reconcile.sh` with `EVENT_IDS=<event>` |
+| `scripts/waf-proof.sh [bot\|credential\|flood]` | **slice 5's WAF proof** (D6): targeted requests at each buyer rule on the queue-join entry point, an event that exists nowhere; codes and counts only |
+| `scripts/waf-logs.sh <since>` | what the WAF did since a moment, from its S3 logs: each request's final action and the rule that decided it, and the buyer labels; no client address |
 | `scripts/settle.sh <event>` | *Phase 1:* how every saga of the run ended, from Step Functions (`SUCCEEDED` / `FAILED SeatUnavailable` / anything else) |
 | `scripts/delete-test-users.sh N` | tidy the pool |
 
@@ -71,6 +74,16 @@ numbers that matter.
 - **Scenario B** goes through the buyer rules on purpose. Run it with the runner's address in
   `-var loadtest_allow_cidr=…/32` (D6), or the flood and credential guards turn the tail of the
   run into 403s.
-- `scripts/invariants.sh` and `scripts/settle.sh` are Phase 1's (the `ticket-checkout-db`
-  instance and the unprefixed table). They are replaced by slice 5's reconciliation task (D16);
-  `scripts/seat-holds.sh` is the Phase 2 check for scenario A.
+- `scripts/settle.sh` is Phase 1's (the unprefixed state machine). The data check is the
+  reconciliation task (D16); `scripts/seat-holds.sh` is the Phase 2 check for scenario A.
+- The reconciliation reads every event with an order in the session's checkout database. The
+  seat table outlives sessions, so **use a fresh event id per run** (the commands above do):
+  an event reused from an earlier session would count that session's SOLD seats against an
+  empty ledger.
+
+## The slice 5 proof session
+
+In order, one session (`docs/runbook-proof-session.md` has every command and what to record):
+alarm drills, the WAF proof, the concurrency proof (proof task size, FARGATE base + Spot, the
+runner allow-listed, scheduled scale-up), the AOT start-up spike, and `session.sh down`, whose
+reconciliation is the run's verdict.

@@ -41,6 +41,7 @@ No modules.
 | <a name="input_master_secret_arn"></a> [master\_secret\_arn](#input\_master\_secret\_arn) | The RDS-managed master secret (modules/rds master\_secret\_arn). The migration is the only thing that runs as master (D9, D10). | `string` | n/a | yes |
 | <a name="input_memory"></a> [memory](#input\_memory) | Task memory in MiB. 1 GB, as the services run with: the same context, no collector beside it. | `number` | `1024` | no |
 | <a name="input_name"></a> [name](#input\_name) | Task definition family, e.g. twr-dev-migrate-checkout. infra/scripts/migrate.sh runs the family's latest revision. | `string` | n/a | yes |
+| <a name="input_reader_secret_arn"></a> [reader\_secret\_arn](#input\_reader\_secret\_arn) | ARN of the reconcile secret (modules/rds), or null: the migration also creates the read-only role it names and grants it SELECT on this database (D16). | `string` | `null` | no |
 | <a name="input_region"></a> [region](#input\_region) | Region of the log group. | `string` | n/a | yes |
 | <a name="input_task_role_arn"></a> [task\_role\_arn](#input\_task\_role\_arn) | The migrate task role (modules/iam): nothing in AWS, Flyway runs over a password. | `string` | n/a | yes |
 

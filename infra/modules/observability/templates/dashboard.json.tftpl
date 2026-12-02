@@ -362,7 +362,7 @@
       "width": 12,
       "height": 7,
       "properties": {
-        "title": "Charge outcomes — the partial unique index at work",
+        "title": "Charge and refund outcomes — the partial unique indexes at work",
         "view": "timeSeries",
         "stacked": true,
         "region": "${region}",
@@ -373,7 +373,14 @@
             {
               "expression": "SEARCH('{TicketWaitingRoom,outcome,service} MetricName=\"checkout.charges\"', 'Sum', 60)",
               "id": "charges",
-              "label": "[outcome]"
+              "label": "charge [outcome]"
+            }
+          ],
+          [
+            {
+              "expression": "SEARCH('{TicketWaitingRoom,outcome,service} MetricName=\"checkout.refunds\"', 'Sum', 60)",
+              "id": "refunds",
+              "label": "refund [outcome]"
             }
           ]
         ],
@@ -391,7 +398,7 @@
       "width": 12,
       "height": 7,
       "properties": {
-        "title": "Request latency — average and max per endpoint (ms), health probes excluded",
+        "title": "Request latency — average, server-side p99 and max per endpoint (ms), health probes excluded",
         "view": "timeSeries",
         "stacked": false,
         "region": "${region}",
@@ -458,6 +465,27 @@
               "expression": "SUM(join_sum) / SUM(join_n)",
               "id": "join_avg",
               "label": "queue join — avg"
+            }
+          ],
+          [
+            {
+              "expression": "MAX(SEARCH('{TicketWaitingRoom,error,exception,method,outcome,service,status,uri} MetricName=\"http.server.requests\" uri=\"/events/{eventId}/seats/{seatId}/hold\"', 'p99', 60))",
+              "id": "hold_p99",
+              "label": "hold — p99"
+            }
+          ],
+          [
+            {
+              "expression": "MAX(SEARCH('{TicketWaitingRoom,error,exception,method,outcome,service,status,uri} MetricName=\"http.server.requests\" uri=\"/orders/{orderId}/payment\"', 'p99', 60))",
+              "id": "pay_p99",
+              "label": "charge — p99"
+            }
+          ],
+          [
+            {
+              "expression": "MAX(SEARCH('{TicketWaitingRoom,error,exception,method,outcome,service,status,uri} MetricName=\"http.server.requests\" uri=\"/events/{eventId}/queue\"', 'p99', 60))",
+              "id": "join_p99",
+              "label": "queue join — p99"
             }
           ],
           [

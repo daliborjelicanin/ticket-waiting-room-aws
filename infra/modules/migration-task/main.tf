@@ -23,12 +23,17 @@ locals {
 
   # JSON keys of the two secrets. The master's runs the migration; the service's names the
   # role it creates and the password it sets (migration-starter's MigrationProperties).
-  secrets = {
+  # The reconcile secret, when given, names the read-only role the migration also grants
+  # SELECT (D16); migration-starter treats both as optional.
+  secrets = merge({
     DB_USERNAME          = "${var.master_secret_arn}:username::"
     DB_PASSWORD          = "${var.master_secret_arn}:password::"
     MIGRATE_APP_ROLE     = "${var.app_secret_arn}:username::"
     MIGRATE_APP_PASSWORD = "${var.app_secret_arn}:password::"
-  }
+    }, var.reader_secret_arn == null ? {} : {
+    MIGRATE_READER_ROLE     = "${var.reader_secret_arn}:username::"
+    MIGRATE_READER_PASSWORD = "${var.reader_secret_arn}:password::"
+  })
 
   # Every empty list ECS adds when it stores a definition is written out, or each plan would
   # replace it (modules/ecs-service, found 2026-11-18).

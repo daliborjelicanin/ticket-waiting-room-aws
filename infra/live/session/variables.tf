@@ -138,6 +138,22 @@ variable "desired_count" {
   default     = 1
 }
 
+variable "scheduled_scaling" {
+  description = <<-EOT
+    Per service, scale-ups ahead of a known on-sale (D7): name => an at(...) schedule in UTC and
+    the min and max capacity from then on. The concurrency proof raises seat-inventory and
+    checkout a few minutes before the run starts, e.g.
+      -var 'scheduled_scaling={"seat-inventory":{"onsale":{"schedule":"at(2026-12-02T10:00:00)","min_capacity":2,"max_capacity":4}}}'
+    Empty, the default: target tracking alone.
+  EOT
+  type = map(map(object({
+    schedule     = string
+    min_capacity = number
+    max_capacity = number
+  })))
+  default = {}
+}
+
 variable "task_size" {
   description = "Per service: feature (0.25 vCPU) or proof (0.5 vCPU), 1 GB either way (D7). Unlisted services run feature."
   type        = map(string)
@@ -207,3 +223,9 @@ variable "drill_environment" {
   }
 }
 
+
+variable "github_repository" {
+  description = "owner/name of this repository; alarm descriptions link its docs/runbook-alarms.md. Public, so committable (as in foundation)."
+  type        = string
+  default     = "daliborjelicanin/ticket-waiting-room-aws"
+}

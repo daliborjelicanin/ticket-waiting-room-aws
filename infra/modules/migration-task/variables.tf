@@ -95,3 +95,14 @@ variable "app_secret_arn" {
     error_message = "A full Secrets Manager ARN: ECS reads a JSON key only from a full ARN."
   }
 }
+
+variable "reader_secret_arn" {
+  description = "ARN of the reconcile secret (modules/rds), or null: the migration also creates the read-only role it names and grants it SELECT on this database (D16)."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.reader_secret_arn == null || can(regex("^arn:aws[a-z-]*:secretsmanager:", var.reader_secret_arn))
+    error_message = "reader_secret_arn is a Secrets Manager ARN."
+  }
+}

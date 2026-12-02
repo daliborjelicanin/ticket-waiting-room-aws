@@ -166,6 +166,59 @@ class MigrateProfileIT {
         }
     }
 
+    /**
+     * D16: one read-only role for both databases, as the reconciliation task logs in. Each
+     * migration grants it SELECT on its own tables; it reads both and can change neither.
+     */
+    @Test
+    void readerReadsBothDatabasesAndWritesNeither() throws SQLException {
+        String reader = "reader_" + UUID.randomUUID().toString().substring(0, 8);
+        String readerPassword = newPassword();
+        var checkout = Service.fresh();
+        var ticketing = Service.fresh();
+        checkout.migrate("--migrate.reader-role=" + reader, "--migrate.reader-password=" + readerPassword);
+        ticketing.migrate("--migrate.reader-role=" + reader, "--migrate.reader-password=" + readerPassword);
+
+        try (Connection app = checkout.connect()) {
+            execute(app, "INSERT INTO things (name) VALUES ('seat A1')");
+        }
+        for (var service : List.of(checkout, ticketing)) {
+            try (Connection read = DriverManager.getConnection(url(service.database), reader, readerPassword)) {
+                assertThat(queryLong(read, "SELECT count(*) FROM things")).isEqualTo(service == checkout ? 1 : 0);
+                assertThat(sqlStateOf(() -> execute(read, "INSERT INTO things (name) VALUES ('seat B1')"))).isEqualTo(INSUFFICIENT_PRIVILEGE);
+                assertThat(sqlStateOf(() -> execute(read, "UPDATE things SET name = 'x'"))).isEqualTo(INSUFFICIENT_PRIVILEGE);
+                assertThat(sqlStateOf(() -> execute(read, "DELETE FROM things"))).isEqualTo(INSUFFICIENT_PRIVILEGE);
+                assertThat(sqlStateOf(() -> execute(read, "DROP TABLE things"))).isEqualTo(INSUFFICIENT_PRIVILEGE);
+                assertThat(sqlStateOf(() -> queryLong(read, "SELECT count(*) FROM flyway_schema_history"))).isEqualTo(INSUFFICIENT_PRIVILEGE);
+            }
+        }
+    }
+
+    @Test
+    void readerWithoutAPasswordFailsTheRun() {
+        var service = Service.fresh();
+
+        assertThatThrownBy(() -> service.migrate("--migrate.reader-role=reader_nopass"))
+                .hasStackTraceContaining("migrate.reader-password");
+    }
+
+    /** No reader configured (the empty environment variables of a task without one): no role made. */
+    @Test
+    void emptyReaderSettingsMakeNoRole() throws SQLException {
+        var service = Service.fresh();
+        long rolesBefore;
+        try (Connection maintenance = connectAsMaster("postgres")) {
+            rolesBefore = queryLong(maintenance, "SELECT count(*) FROM pg_roles");
+        }
+
+        service.migrate("--migrate.reader-role=", "--migrate.reader-password=");
+
+        try (Connection maintenance = connectAsMaster("postgres")) {
+            // The service's own role, and nothing else.
+            assertThat(queryLong(maintenance, "SELECT count(*) FROM pg_roles")).isEqualTo(rolesBefore + 1);
+        }
+    }
+
     private record Service(String database, String role, String password) {
 
         static Service fresh() {

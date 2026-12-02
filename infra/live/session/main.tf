@@ -37,10 +37,15 @@ locals {
     "db/instance_identifier",
     "db/secret_name/checkout_app",
     "db/secret_name/ticketing_app",
+    "db/secret_name/reconcile_app",
+    "iam/role/reconcile-task",
+    "iam/role/reconcile-execution",
     "iam/role/migrate-task",
+    "observability/ops_alarms_arn",
     "iam/role/migrate-execution",
     "ecr/checkout-payment-service",
     "ecr/ticket-issuance-service",
+    "ecr/reconciliation-task",
     "messaging/queue/queue-admissions/url",
     "cognito/user_pool_id",
     "cognito/ops_client_id",
@@ -70,7 +75,7 @@ locals {
   db_subnet_ids       = split(",", local.foundation["network/db_subnet_ids"])
 
   # One login role per service, DML on its own database (D9).
-  db_service_roles = ["checkout_app", "ticketing_app"]
+  db_service_roles = ["checkout_app", "ticketing_app", "reconcile_app"]
 
   # Per database: the image whose migrate profile owns it, and the role it creates (D10).
   # Literal flat maps, read as local.x[each.key] (infra/CLAUDE.md).
@@ -347,6 +352,8 @@ module "service" {
 
   capacity      = var.capacity
   desired_count = var.desired_count
+  # The on-sale scale-up (D7), per service: raise the floor before the door opens.
+  scheduled_scaling = lookup(var.scheduled_scaling, each.key, {})
 
   load_balancer = contains(keys(local.routes), each.key) ? {
     target_group_arn        = module.alb[0].target_group_arns[each.key]
@@ -407,6 +414,76 @@ module "migration" {
   database          = each.key
   master_secret_arn = module.rds[0].master_secret_arn
   app_secret_arn    = module.rds[0].service_secret_arns[local.migration_role[each.key]]
+  reader_secret_arn = module.rds[0].service_secret_arns["reconcile_app"]
+}
+
+# --- reconciliation: the session's last step, before the destroy (D16) ------------------------
+# A one-off task like the migrations (D10), run by infra/scripts/reconcile.sh: inside the VPC,
+# as the read-only role both migrations grant SELECT, counting the seat table with a role that
+# may only Query it. Exists once the image is pushed; session.sh skips the step otherwise.
+locals {
+  reconcile_enabled = var.enable_db && contains(keys(var.image_digests), "reconciliation-task")
+  reconcile_db_url  = var.enable_db ? "jdbc:postgresql://${module.rds[0].address}:${module.rds[0].port}" : ""
+  reconcile_environment = {
+    SEAT_TABLE         = local.foundation["dynamodb/seat_table_name"]
+    CHECKOUT_JDBC_URL  = "${local.reconcile_db_url}/checkout?sslmode=require"
+    TICKETING_JDBC_URL = "${local.reconcile_db_url}/ticketing?sslmode=require"
+  }
+  reconcile_secrets = local.reconcile_enabled ? {
+    DB_USERNAME = "${module.rds[0].service_secret_arns["reconcile_app"]}:username::"
+    DB_PASSWORD = "${module.rds[0].service_secret_arns["reconcile_app"]}:password::"
+  } : {}
+}
+
+resource "aws_ecs_task_definition" "reconcile" {
+  count = local.reconcile_enabled ? 1 : 0
+
+  family                   = "${local.name_prefix}-reconcile"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  task_role_arn            = local.foundation["iam/role/reconcile-task"]
+  execution_role_arn       = local.foundation["iam/role/reconcile-execution"]
+
+  runtime_platform {
+    cpu_architecture        = "ARM64"
+    operating_system_family = "LINUX"
+  }
+
+  # Every empty list ECS adds when it stores a definition is written out, or each plan would
+  # replace it (modules/ecs-service, found 2026-11-18). Hardened like the migration task.
+  container_definitions = jsonencode([{
+    name      = "reconcile"
+    image     = "${local.foundation["ecr/reconciliation-task"]}@${var.image_digests["reconciliation-task"]}"
+    essential = true
+
+    environment  = [for k in sort(keys(local.reconcile_environment)) : { name = k, value = local.reconcile_environment[k] }]
+    secrets      = [for k in sort(keys(local.reconcile_secrets)) : { name = k, valueFrom = local.reconcile_secrets[k] }]
+    portMappings = []
+
+    readonlyRootFilesystem = true
+    privileged             = false
+    mountPoints            = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
+    linuxParameters        = { capabilities = { add = [], drop = ["ALL"] } }
+    systemControls         = []
+    volumesFrom            = []
+
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = "/twr/${var.env}/ecs/reconcile"
+        awslogs-region        = var.region
+        awslogs-stream-prefix = "reconcile"
+        mode                  = "non-blocking"
+        max-buffer-size       = "25m"
+      }
+    }
+  }])
+
+  volume {
+    name = "tmp"
+  }
 }
 
 check "migration_images" {
@@ -449,4 +526,20 @@ data "aws_cloudwatch_log_group" "saga" {
   count = var.enable_saga ? 1 : 0
 
   name = "/aws/vendedlogs/states/${local.name_prefix}-checkout-saga"
+}
+
+# --- alarms on session resources (D16) ------------------------------------------------------
+# Here, not in foundation: they reference the ALB, the target groups and the services, and cost
+# nothing when no session runs. The saga's own alert is foundation's (an EventBridge rule).
+module "session_alarms" {
+  source = "../../modules/session-alarms"
+  count  = length(var.services) > 0 ? 1 : 0
+
+  name_prefix               = local.name_prefix
+  topic_arn                 = local.foundation["observability/ops_alarms_arn"]
+  repository                = var.github_repository
+  alb_arn_suffix            = module.alb[0].arn_suffix
+  target_group_arn_suffixes = module.alb[0].target_group_arn_suffixes
+  cluster_name              = aws_ecs_cluster.this[0].name
+  service_names             = var.services
 }

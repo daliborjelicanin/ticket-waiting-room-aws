@@ -1726,11 +1726,28 @@ Working rhythm per slice: **(a) write the module + `plan` → (b) apply in a ses
 
 ### 5. Observability + the proof — ≈ $0.30/h
 - [ ] Alarms **delivered to the inbox** (not just in ALARM state) for a forced DLQ message, a forced saga failure and a stopped consumer (D16)
+  - *Built 2026-12-01, not yet run.*
+    - **The saga alert is an EventBridge rule, not an alarm on `ExecutionsFailed`** (foundation, `saga-needs-human`). The saga has eight Fail states; four are ordinary outcomes of a race (`SeatUnavailable`, `PaymentFailed`, `PurchaseRefunded`, `NotAdmitted`), so a metric alarm would page on every lost seat. EventBridge's execution status event carries the Fail state's error name whatever the log level, so the rule matches the four human ones and publishes to `ops-alarms` directly. The topic policy and the key already allowed `events.amazonaws.com`. A module test checks that the four page and the race outcomes do not; it fails when `SeatUnavailable` is added.
+    - **The session alarms are a new module, `modules/session-alarms`:** ALB target 5xx above 1%, unhealthy targets per service, tasks short per service (Container Insights, which also covers `notification`), with missing data treated deliberately (3 tests, one guard checked by breaking it).
+    - **`infra/scripts/alarm-drill.sh dlq|consumer|saga`** forces each symptom and restores it.
 - [ ] Reconciliation as a one-off ECS task (private RDS, `twr-dev-` names, read-only role), wired as the last step before destroy; `load-test/README.md` updated (D16)
+  - *Built 2026-12-01, not yet run.* The new `reconciliation-task` module (plain Java) runs `invariants.sh`'s queries unchanged, per event, plus a DynamoDB SOLD count.
+    - **Login:** it uses `reconcile_app`. The migration-starter gained an optional reader role, created by both migrations with `SELECT` only, from a third RDS secret.
+    - **IAM:** its task role may only `dynamodb:Query` the seat table.
+    - **Wiring:** `infra/scripts/reconcile.sh` runs it, and `session.sh down` runs that before the destroy. The destroy happens either way; a violation fails `down`.
+    - **Tests:** 10, 4 of them against the services' real Flyway migrations (clean holds; double-sold and capture-without-ticket are caught), plus 3 new reader tests in `MigrateProfileIT`. Guards were checked by mutation: a widened reader grant, and a held-capture query without its refund clause.
+    - **Docs:** `load-test/README.md`; `invariants.sh` is now a wrapper.
+    - **Foundation plan:** 13 to add, 4 to change, 0 to destroy.
 - [ ] Collector `detailed_metrics` → server-side p99 on the dashboard
+  - *Built 2026-12-01, not yet run:* `detailed_metrics: true` in the collector config. The latency widget gains p99 for hold, charge and queue join, and the charge widget gains the refund outcomes (the dashboard refund counter carried from slice 3).
 - [ ] **WAF proof:** each buyer rule blocks targeted requests under its own label; Bot Control enforced (D6)
+  - *Scripts 2026-12-01:* `load-test/scripts/waf-proof.sh` sends targeted requests at bot, credential and flood; `waf-logs.sh` attributes each block by rule and label. anonymous-ip is probed from CloudShell (`docs/runbook-proof-session.md` §3). Bot Control is already enforced in code (`override_action none`, COMMON).
 - [ ] **Concurrency proof:** load test with the runner allow-listed for the run (D6), 0.5 vCPU / 1 GB, `FARGATE` base 1 + Spot, scheduled scale-up before start, target tracking observed, readiness-gated ALB
+  - *Ready 2026-12-01:* the session gains a `scheduled_scaling` input per service (the module already had it). Capacity mix, proof size, allow-list and the readiness health check were already in place. The run is `docs/runbook-proof-session.md` §1 and §4.
 - [ ] Spike: JDK AOT cache start-up, with and without, on 0.5 vCPU (D7)
+  - *Local result 2026-12-01* (`docs/spike-aot-cache.md`): `seat-inventory-service/Dockerfile.aot`, under `--cpus=0.5 --memory=1g`, starts Spring in **6.5–7.3 s against 9.7–10.8 s**, about a third faster.
+    - **To load at all, the cache needed:** the GC pinned (Serial) in training and at run time; training with the task's memory (`MaxRAM=1g`); and AOT class linking off. With linking on, Temurin 26.0.2's cache fails with an `InternalError` at start-up.
+    - **Still to do:** the Fargate arm64 numbers (runbook §5); the decision waits for them.
 - [ ] Verify: `invariants.sh` → SOLD = PAID = CAPTURED = tickets, **0 double-sold**
 - **Learn:** what the second task and the second AZ do to the losers' p99
 

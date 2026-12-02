@@ -43,6 +43,10 @@ sequenceDiagram
     T->>D: Flyway migrate (validate-on-migrate)
     T->>D: GRANT DML on all tables, USAGE on sequences, default privileges
     T->>D: REVOKE ALL ON flyway_schema_history FROM role
+    opt migrate.reader-role set (the reconciliation's login, D16)
+        T->>M: CREATE ROLE reader ... or ALTER ROLE ... PASSWORD, GRANT CONNECT
+        T->>D: GRANT SELECT on all tables, default privileges, REVOKE on the history
+    end
     Note over T: JPA validates the entities against the result
     T-->>T: context ready, exit 0 (any failure above: exit 1)
 ```
@@ -70,6 +74,8 @@ sequenceDiagram
 | `spring.datasource.username` / `password` (`DB_USERNAME`, `DB_PASSWORD`) | the RDS-managed master secret, `username` / `password` keys | who runs the migration |
 | `migrate.app-role` (`MIGRATE_APP_ROLE`) | the service's secret, `username` key | the role to create |
 | `migrate.app-password` (`MIGRATE_APP_PASSWORD`) | the service's secret, `password` key | its password; 16 characters at least, so a local default cannot slip through |
+| `migrate.reader-role` (`MIGRATE_READER_ROLE`) | the reconcile secret, `username` key; optional | a read-only login for the reconciliation task (D16): one role for both databases (Postgres roles are per instance), each migration granting it `SELECT` on its own tables |
+| `migrate.reader-password` (`MIGRATE_READER_PASSWORD`) | the reconcile secret, `password` key | its password, the same 16-character floor; set with the role or not at all (empty values mean no reader) |
 | `migrate.maintenance-database` | default `postgres` | where the database and role are created from |
 | `migrate.exit` | default `true` | `false` only in tests, which run the profile inside the test JVM |
 
@@ -90,6 +96,7 @@ watching its test fail:
 | `REVOKE ALL ON TABLE flyway_schema_history` | `roleCannotReadOrEditTheMigrationHistory` |
 | `ALTER ROLE … PASSWORD` | `rerunAppliesARotatedPassword` |
 | `addFirst` → `addLast` in `MigrateProfile` | `profileMigratesEvenWithFlywayDisabledOnTheCommandLine` |
+| the reader's `GRANT SELECT` widened to `SELECT, UPDATE, DELETE` | `readerReadsBothDatabasesAndWritesNeither` |
 
 Each service also has its own `MigrateProfileIT`. It runs the service's real context in the
 profile twice, with no web server, Cognito issuer or queue. The role can then read every

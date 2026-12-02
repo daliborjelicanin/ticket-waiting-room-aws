@@ -28,7 +28,9 @@ import java.sql.SQLException;
  *   <li>On the maintenance database: the service's database and login role exist, the role's
  *       password is its secret's, and no other role may connect ({@link DatabaseRoles#prepare}).</li>
  *   <li>Flyway migrates the service's database, as master, so the master owns every table.</li>
- *   <li>The role gets DML on those tables and nothing else ({@link DatabaseRoles#grant}).</li>
+ *   <li>The role gets DML on those tables and nothing else ({@link DatabaseRoles#grant}). With
+ *       {@code migrate.reader-role} set, the reconciliation's read-only role gets SELECT
+ *       ({@link DatabaseRoles#prepareReader}, {@link DatabaseRoles#grantReader}).</li>
  *   <li>The JVM exits once the context is up: 0. Any failure above fails startup instead, and
  *       Boot exits 1, which stops the deploy before a service task sees the new schema.</li>
  * </ol>
@@ -61,6 +63,9 @@ public class MigrationAutoConfiguration {
                 url.withDatabase(properties.maintenanceDatabase()),
                 dataSource.determineUsername(), dataSource.determinePassword())) {
             DatabaseRoles.prepare(maintenance, url.database(), properties.appRole(), properties.appPassword());
+            if (properties.readerRole() instanceof String reader && properties.readerPassword() instanceof String password) {
+                DatabaseRoles.prepareReader(maintenance, url.database(), reader, password);
+            }
         }
 
         MigrateResult result = flyway.migrate();
@@ -70,6 +75,9 @@ public class MigrationAutoConfiguration {
 
         try (Connection database = flyway.getConfiguration().getDataSource().getConnection()) {
             DatabaseRoles.grant(database, properties.appRole(), flyway.getConfiguration().getTable());
+            if (properties.readerRole() instanceof String reader) {
+                DatabaseRoles.grantReader(database, reader, flyway.getConfiguration().getTable());
+            }
         }
     }
 

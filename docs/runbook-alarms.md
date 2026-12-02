@@ -5,10 +5,16 @@ human has to *do* something when it fires, so each section says what it means, w
 and what to do. Recoveries are sent to the same address (`ok_actions`), so an alarm that
 clears on its own still leaves a pair of emails behind.
 
-The alarms in this file are the **foundation** ones (`infra/modules/observability`). They run
-even with no session up; with nothing running they stay `OK`, because every one of them treats
-missing data as not breaching. The session alarms (saga, ALB 5xx, unhealthy or missing tasks)
-are added with the session stack.
+The **foundation** alarms (`infra/modules/observability`) run even with no session up; with
+nothing running they stay `OK`, because every one of them treats missing data as not breaching.
+The **session** alarms (`infra/modules/session-alarms`: ALB 5xx, unhealthy targets, tasks short)
+exist only while a session runs. The saga's alert is not an alarm but an EventBridge rule in
+foundation that publishes to the same topic, so it arrives the same way.
+
+**Proving delivery** (slice 5, D16): `infra/scripts/alarm-drill.sh dlq|consumer|saga` forces
+each symptom and restores it. The proof is the pair of emails (ALARM, then OK) in the inbox,
+not the alarm's state: a topic whose key does not let CloudWatch publish shows ALARM and
+delivers nothing (D11).
 
 Where to look, for all of them:
 
@@ -108,3 +114,48 @@ key's `kms:GenerateDataKey` (D11).
 **Do:** fix the permission, or the queue. Admissions already made are not re-sent; their buyers
 are served by the REST poll until their admission expires. Record the count if it was during a
 load test: those buyers are part of the run's numbers.
+
+## The saga needs a human
+
+**Means:** a checkout saga ended in one of the four Fail states that are a person's job:
+`RefundFailed`, `PaidButNotConfirmed`, `PaidButNotIssued` or `CompensationFailed`. In each the
+customer's money moved and the purchase did not complete cleanly. The other four Fail states
+(`SeatUnavailable`, `PaymentFailed`, `PurchaseRefunded`, `NotAdmitted`) are ordinary outcomes
+of a race and never send this. The email names the error and the execution.
+
+**Look:** Step Functions → `twr-dev-checkout-saga` → the execution named in the email: the last
+state entered and its error. `runbook-checkout-saga.md`'s failure table says, per state, what
+the customer has and what not to do (above all: never release a seat blind after a capture).
+
+**Do:** per that table. `RefundFailed`: retry `POST /orders/{id}/refund` under a new key, the
+money is still taken. `PaidButNotConfirmed`: read the seat; SOLD under this hold means resume
+issuance, otherwise refund. `PaidButNotIssued`: replay issuance, never refund or re-charge. The
+reconciliation (`infra/scripts/reconcile.sh`) lists any refund still owed as a warning.
+
+## A service answers 5xx
+
+**Means:** more than 1% of the ALB's requests were answered 5xx by a target, for three of five
+minutes. A service is failing requests it accepted (an exception, a dependency down, a pool
+exhausted), not refusing them (that is a 4xx and expected under a race).
+
+**Look:** the dashboard's latency and charge widgets for which endpoint; `service-errors` for
+the exception. A 5xx burst during a load test that tracks the gateway latency setting is the
+pool, not a bug (`runbook-load-test.md`).
+
+**Do:** fix the cause; the saga retries its own calls, so purchases in flight usually recover.
+Note the window in the run's results if it overlapped a measurement.
+
+## A service is unhealthy or short of tasks
+
+**Means:** one of two alarms per service. *Unhealthy:* the ALB has failed a target's readiness
+check for five minutes (a crash loop, or a dependency the readiness group checks is down).
+*Tasks short:* fewer tasks are running than desired for five minutes, such as a Spot interruption
+ECS has not replaced, an image that will not start, or a task that cannot pull its secret.
+`notification` has no target group, so the task-count alarm is the one that sees it stop.
+
+**Look:** ECS → cluster `twr-dev` → the service → *Events* (the last lines say why tasks stop),
+then the stopped task's *Stopped reason* and its log stream.
+
+**Do:** an image that fails to start: roll back with `session.yml` and the previous digest from
+the last good run's summary. Capacity: FARGATE_SPOT was unavailable; run the session with
+`-var capacity=FARGATE`. A secret or role error: check `modules/iam/ecs.tf` for that service.
