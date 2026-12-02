@@ -305,38 +305,28 @@ resource "aws_cloudwatch_metric_alarm" "admission_publish" {
 # --- the saga needs a human (D16) ----------------------------------------------------------
 
 # Four of the saga's eight Fail states are a human's job (money moved and the purchase did not
-# complete, or a compensation failed); the other four are ordinary outcomes of a race
-# (SeatUnavailable, PaymentFailed, PurchaseRefunded, NotAdmitted). ExecutionsFailed counts all
-# eight, so an alarm on it would fire on every lost seat. EventBridge's execution status event
-# carries the Fail state's error name whatever the log level, so the rule matches the four and
-# publishes to the alarm topic directly (events.amazonaws.com may: the topic policy and the
-# key's alarm-publisher statement both name it). Standard workflows emit these events by
-# default; the rule exists in foundation, so it is armed whenever a session runs the saga.
-resource "aws_cloudwatch_event_rule" "saga_needs_human" {
-  name        = "${var.name_prefix}-saga-needs-human"
-  description = "The checkout saga ended in a Fail state a human must resolve (D16)."
+# complete, or a compensation failed); the other four are ordinary outcomes of a race, so an
+# alarm on ExecutionsFailed would fire on every lost seat. The error name is known in clear only
+# inside the execution: the saga is CMK-encrypted (D11), and EventBridge's status event and the
+# logs then carry no error (found 2026-12-02: a rule matching it never fired). So the state
+# machine's NeedsHuman* states record SagaNeedsHuman just before those four Fail states
+# (docs/checkout-saga.asl.json, with a FailState dimension beside the plain one), and this
+# alarm watches the plain one.
+resource "aws_cloudwatch_metric_alarm" "saga_needs_human" {
+  alarm_name        = "${var.name_prefix}-saga-needs-human"
+  alarm_description = "A checkout saga ended in a Fail state a human must resolve (RefundFailed, PaidButNotConfirmed, PaidButNotIssued or CompensationFailed; the FailState dimension says which). What to do: ${local.runbook}#the-saga-needs-a-human"
 
-  event_pattern = jsonencode({
-    source        = ["aws.states"]
-    "detail-type" = ["Step Functions Execution Status Change"]
-    detail = {
-      stateMachineArn = [var.saga_state_machine_arn]
-      status          = ["FAILED"]
-      error           = var.saga_human_errors
-    }
-  })
-}
+  namespace   = var.saga_metrics_namespace
+  metric_name = "SagaNeedsHuman"
+  statistic   = "Sum"
+  period      = 60
 
-resource "aws_cloudwatch_event_target" "saga_needs_human" {
-  rule = aws_cloudwatch_event_rule.saga_needs_human.name
-  arn  = aws_sns_topic.ops_alarms.arn
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  evaluation_periods  = 1
+  datapoints_to_alarm = 1
+  treat_missing_data  = "notBreaching" # published only when a saga needs a human
 
-  input_transformer {
-    input_paths = {
-      error     = "$.detail.error"
-      execution = "$.detail.name"
-      time      = "$.time"
-    }
-    input_template = "\"Saga needs a human: <error> in execution <execution> at <time>. What to do: ${local.runbook}#the-saga-needs-a-human\""
-  }
+  alarm_actions = [aws_sns_topic.ops_alarms.arn]
+  ok_actions    = [aws_sns_topic.ops_alarms.arn]
 }

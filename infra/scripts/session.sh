@@ -21,6 +21,9 @@
 #      services start, and a failed migration stops here, before any service sees the schema.
 #   3. apply every service.
 #   4. smoke.sh: every service running, each HTTP route answering 401 through the edge.
+#   5. arm the session alarms: they are created with their actions off (a new alarm fires on
+#      the minutes before its metric existed); once every one has settled to OK, or after 8
+#      minutes, their actions are enabled, so from here on only a real change emails anyone.
 # down: reconcile.sh (the invariant across the three stores, D16), destroy, delete expires_at,
 #   run the account sweep. The destroy happens whatever the reconciliation says; a violated
 #   invariant (or one that could not be checked) still fails the run, after the destroy.
@@ -73,6 +76,26 @@ tf() {
   terraform -chdir="$ROOT" "$cmd" -input=false "${approve[@]}" "${TOGGLES[@]}" -var "services=$services" "$@" "${EXTRA[@]}"
 }
 apply() { tf apply "$@"; }
+
+# Step 5: wait for the session alarms (modules/session-alarms) to settle, then enable their
+# actions. One not OK after 8 minutes is armed anyway and named: it is either real or will
+# email its recovery, and an alarm left disarmed would hide the next real failure.
+arm_alarms() {
+  local p="twr-${TF_VAR_env:-dev}" end=$((SECONDS + 480)) names pending
+  names=$(aws cloudwatch describe-alarms --alarm-name-prefix "$p-" --query 'MetricAlarms[].AlarmName' --output text |
+    tr '\t' '\n' | grep -E "^$p-(alb-target-5xx|unhealthy-|no-task-)" || true)
+  [[ -n "$names" ]] || { echo "no session alarms to arm"; return 0; }
+  while :; do
+    # shellcheck disable=SC2086,SC2016  # one word per alarm name; the backticks are JMESPath
+    pending=$(aws cloudwatch describe-alarms --alarm-names $names --query 'MetricAlarms[?StateValue!=`OK`].AlarmName' --output text)
+    [[ -z "$pending" || "$pending" == None ]] && break
+    ((SECONDS < end)) || { echo "not OK after 8 minutes, armed anyway: $pending"; break; }
+    sleep 20
+  done
+  # shellcheck disable=SC2086
+  aws cloudwatch enable-alarm-actions --alarm-names $names
+  echo "armed $(wc -w <<<"$names") session alarms"
+}
 
 # The services this session runs now, from the state (none on a cold start).
 running_services() {
@@ -130,6 +153,9 @@ print(" ".join(r for r in need if r not in have))')
 
     stage "smoke"
     "$HERE/smoke.sh"
+
+    stage "arm the session alarms"
+    arm_alarms
 
     stage "up until $expires"
     [[ "$CI" == true ]] || echo "edge: terraform -chdir=infra/live/session output -raw invoke_url"

@@ -37,10 +37,15 @@ post() { # user-agent, authorization -> status code
 burst() { # label, per-second, max-seconds, authorization-mode (same|unique)
   local label=$1 rate=$2 limit=$3 mode=$4 sent=0 blocked=0 codes=() end=$((SECONDS + $3)) auth
   auth="Bearer waf-proof-$label-$(date +%s)"
+  # Each second's requests go out in parallel: one after another, a request's round trip caps
+  # the rate below flood-guard's limit (found 2026-12-02: ~220 a minute against 300).
+  local batch
   while ((SECONDS < end && blocked < 10)); do
-    for ((i = 0; i < rate; i++)); do
+    batch=$(for ((i = 0; i < rate; i++)); do
       [[ "$mode" == unique ]] && auth="Bearer waf-proof-$label-$RANDOM$RANDOM"
-      code=$(post "$browser" "$auth")
+      post "$browser" "$auth" &
+    done; wait)
+    for code in $(fold -w3 <<<"$batch"); do
       codes+=("$code"); sent=$((sent + 1)); [[ "$code" == 403 ]] && blocked=$((blocked + 1))
     done
     sleep 1
@@ -61,7 +66,7 @@ if [[ "$PHASE" == all || "$PHASE" == credential ]]; then
   burst credential 2 150 same || fail=1    # ~120 a minute on one header, limit 30
 fi
 if [[ "$PHASE" == all || "$PHASE" == flood ]]; then
-  burst flood 8 150 unique || fail=1       # ~480 a minute from one address, limit 300
+  burst flood 10 150 unique || fail=1      # ~500 a minute from one address, limit 300
 fi
 echo
 echo "Attribute every block by rule in about 5 minutes (WAF's S3 delivery):"

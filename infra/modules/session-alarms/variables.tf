@@ -24,7 +24,7 @@ variable "target_group_arn_suffixes" {
 }
 
 variable "cluster_name" {
-  description = "The session's ECS cluster; Container Insights must be on (it is, D16)."
+  description = "The session's ECS cluster: the ClusterName dimension of ECS's free per-service metrics (Container Insights stays off, D7)."
   type        = string
 }
 

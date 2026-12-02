@@ -7,9 +7,12 @@ clears on its own still leaves a pair of emails behind.
 
 The **foundation** alarms (`infra/modules/observability`) run even with no session up; with
 nothing running they stay `OK`, because every one of them treats missing data as not breaching.
-The **session** alarms (`infra/modules/session-alarms`: ALB 5xx, unhealthy targets, tasks short)
-exist only while a session runs. The saga's alert is not an alarm but an EventBridge rule in
-foundation that publishes to the same topic, so it arrives the same way.
+The **session** alarms (`infra/modules/session-alarms`: ALB 5xx, unhealthy targets, no running
+task) exist only while a session runs. They are created with their actions **off** and armed by
+`session.sh up` once every one has settled to OK after the smoke test: a new alarm is evaluated
+over minutes before its metric existed, and would otherwise email a false ALARM at every
+session start. The saga's alert, `saga-needs-human`, is a foundation alarm on a
+metric the state machine itself publishes just before a human Fail state.
 
 **Proving delivery** (slice 5, D16): `infra/scripts/alarm-drill.sh dlq|consumer|saga` forces
 each symptom and restores it. The proof is the pair of emails (ALARM, then OK) in the inbox,
@@ -121,10 +124,13 @@ load test: those buyers are part of the run's numbers.
 `RefundFailed`, `PaidButNotConfirmed`, `PaidButNotIssued` or `CompensationFailed`. In each the
 customer's money moved and the purchase did not complete cleanly. The other four Fail states
 (`SeatUnavailable`, `PaymentFailed`, `PurchaseRefunded`, `NotAdmitted`) are ordinary outcomes
-of a race and never send this. The email names the error and the execution.
+of a race and never send this. The state machine's `NeedsHuman*` states publish
+`SagaNeedsHuman` (namespace `TicketWaitingRoom/Saga`) just before those four, because a
+CMK-encrypted execution's error reaches neither EventBridge nor the logs. The metric's
+`FailState` dimension says which state it was.
 
-**Look:** Step Functions → `twr-dev-checkout-saga` → the execution named in the email: the last
-state entered and its error. `runbook-checkout-saga.md`'s failure table says, per state, what
+**Look:** Step Functions → `twr-dev-checkout-saga` → executions with status *Failed* around the
+alarm's time: the last state entered and its error. `runbook-checkout-saga.md`'s failure table says, per state, what
 the customer has and what not to do (above all: never release a seat blind after a capture).
 
 **Do:** per that table. `RefundFailed`: retry `POST /orders/{id}/refund` under a new key, the
@@ -145,13 +151,15 @@ pool, not a bug (`runbook-load-test.md`).
 **Do:** fix the cause; the saga retries its own calls, so purchases in flight usually recover.
 Note the window in the run's results if it overlapped a measurement.
 
-## A service is unhealthy or short of tasks
+## A service is unhealthy or has no task
 
 **Means:** one of two alarms per service. *Unhealthy:* the ALB has failed a target's readiness
 check for five minutes (a crash loop, or a dependency the readiness group checks is down).
-*Tasks short:* fewer tasks are running than desired for five minutes, such as a Spot interruption
-ECS has not replaced, an image that will not start, or a task that cannot pull its secret.
-`notification` has no target group, so the task-count alarm is the one that sees it stop.
+*No task:* the service has had no running task for five minutes, such as a Spot interruption
+ECS has not replaced, an image that will not start, or a task that cannot pull its secret. It
+reads ECS's free per-service `CPUUtilization`, which every running task reports each minute;
+Container Insights stays off (D7), so "running fewer than desired" with at least one task up is
+not alarmed. `notification` has no target group, so this is the alarm that sees it stop.
 
 **Look:** ECS → cluster `twr-dev` → the service → *Events* (the last lines say why tasks stop),
 then the stopped task's *Stopped reason* and its log stream.

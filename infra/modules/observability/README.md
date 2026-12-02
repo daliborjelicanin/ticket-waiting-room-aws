@@ -25,14 +25,13 @@ No modules.
 | Name | Type |
 |------|------|
 | [aws_cloudwatch_dashboard.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_dashboard) | resource |
-| [aws_cloudwatch_event_rule.saga_needs_human](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_event_rule) | resource |
-| [aws_cloudwatch_event_target.saga_needs_human](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_event_target) | resource |
 | [aws_cloudwatch_log_group.audit](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
 | [aws_cloudwatch_log_group.service](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
 | [aws_cloudwatch_metric_alarm.admission_publish](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_cloudwatch_metric_alarm.dlq](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_cloudwatch_metric_alarm.lambda](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_cloudwatch_metric_alarm.queue_age](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
+| [aws_cloudwatch_metric_alarm.saga_needs_human](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_cloudwatch_query_definition.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_query_definition) | resource |
 | [aws_sns_topic.ops_alarms](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/sns_topic) | resource |
 | [aws_sns_topic_policy.ops_alarms](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/sns_topic_policy) | resource |
@@ -61,7 +60,7 @@ No modules.
 | <a name="input_queue_age_multiplier"></a> [queue\_age\_multiplier](#input\_queue\_age\_multiplier) | A queue is stuck when its oldest message is older than this many visibility timeouts (D16). | `number` | `3` | no |
 | <a name="input_queue_names"></a> [queue\_names](#input\_queue\_names) | Main queue names by short name (modules/messaging queue\_names). | `map(string)` | n/a | yes |
 | <a name="input_repository"></a> [repository](#input\_repository) | GitHub owner/name; alarm descriptions link to docs/runbook-alarms.md there. | `string` | n/a | yes |
-| <a name="input_saga_human_errors"></a> [saga\_human\_errors](#input\_saga\_human\_errors) | The saga's Fail states that need a human (docs/checkout-saga.asl.json), matched by error name in EventBridge's execution status event. The others are ordinary outcomes of a race and must not page anyone. | `list(string)` | <pre>[<br/>  "RefundFailed",<br/>  "PaidButNotConfirmed",<br/>  "PaidButNotIssued",<br/>  "CompensationFailed"<br/>]</pre> | no |
+| <a name="input_saga_metrics_namespace"></a> [saga\_metrics\_namespace](#input\_saga\_metrics\_namespace) | Namespace the saga's NeedsHuman* states publish SagaNeedsHuman to (docs/checkout-saga.asl.json); the saga role may write only here (modules/iam). | `string` | `"TicketWaitingRoom/Saga"` | no |
 | <a name="input_saga_state_machine_arn"></a> [saga\_state\_machine\_arn](#input\_saga\_state\_machine\_arn) | The saga's ARN (deterministic, D25), for the dashboard; the state machine itself is the session stack's. | `string` | n/a | yes |
 | <a name="input_seat_table_name"></a> [seat\_table\_name](#input\_seat\_table\_name) | Seat table name, for the dashboard's conditional-check widget. | `string` | n/a | yes |
 | <a name="input_visibility_timeouts"></a> [visibility\_timeouts](#input\_visibility\_timeouts) | Visibility timeout by queue short name, seconds (modules/messaging visibility\_timeouts). | `map(number)` | n/a | yes |

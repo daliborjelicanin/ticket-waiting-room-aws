@@ -107,10 +107,10 @@ variable "saga_state_machine_arn" {
   type        = string
 }
 
-variable "saga_human_errors" {
-  description = "The saga's Fail states that need a human (docs/checkout-saga.asl.json), matched by error name in EventBridge's execution status event. The others are ordinary outcomes of a race and must not page anyone."
-  type        = list(string)
-  default     = ["RefundFailed", "PaidButNotConfirmed", "PaidButNotIssued", "CompensationFailed"]
+variable "saga_metrics_namespace" {
+  description = "Namespace the saga's NeedsHuman* states publish SagaNeedsHuman to (docs/checkout-saga.asl.json); the saga role may write only here (modules/iam)."
+  type        = string
+  default     = "TicketWaitingRoom/Saga"
 }
 
 variable "seat_table_name" {

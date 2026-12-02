@@ -5,6 +5,12 @@
 # Pinned the retro §3 way: treat_missing_data explicit on each (a quiet ALB is healthy; a
 # service that reports nothing is not), ok_actions beside alarm_actions so the inbox shows
 # recoveries, and every period and evaluation written out.
+#
+# Created with their actions disabled. A new alarm is evaluated at once over minutes in which
+# its metric did not exist yet, and a "breaching" one fires straight away: every session start
+# emailed a dozen false alarms (found 2026-12-01). session.sh enables the actions once every
+# session alarm has settled to OK after the smoke test; Terraform ignores the setting from then
+# on, so a re-apply never disarms them.
 
 locals {
   runbook = "https://github.com/${var.repository}/blob/main/docs/runbook-alarms.md"
@@ -49,8 +55,13 @@ resource "aws_cloudwatch_metric_alarm" "target_5xx" {
     }
   }
 
-  alarm_actions = [var.topic_arn]
-  ok_actions    = [var.topic_arn]
+  actions_enabled = false
+  alarm_actions   = [var.topic_arn]
+  ok_actions      = [var.topic_arn]
+
+  lifecycle {
+    ignore_changes = [actions_enabled]
+  }
 }
 
 # A crash loop or a target the ALB gave up on, per service.
@@ -58,7 +69,7 @@ resource "aws_cloudwatch_metric_alarm" "unhealthy_targets" {
   for_each = var.target_group_arn_suffixes
 
   alarm_name          = "${var.name_prefix}-unhealthy-${each.key}"
-  alarm_description   = "${each.key} has unhealthy targets behind the ALB. What to do: ${local.runbook}#a-service-is-unhealthy-or-short-of-tasks"
+  alarm_description   = "${each.key} has unhealthy targets behind the ALB. What to do: ${local.runbook}#a-service-is-unhealthy-or-has-no-task"
   namespace           = "AWS/ApplicationELB"
   metric_name         = "UnHealthyHostCount"
   dimensions          = { LoadBalancer = var.alb_arn_suffix, TargetGroup = each.value }
@@ -70,52 +81,43 @@ resource "aws_cloudwatch_metric_alarm" "unhealthy_targets" {
   datapoints_to_alarm = 5
   treat_missing_data  = "breaching" # a target group that reports nothing is not healthy
 
-  alarm_actions = [var.topic_arn]
-  ok_actions    = [var.topic_arn]
+  actions_enabled = false
+  alarm_actions   = [var.topic_arn]
+  ok_actions      = [var.topic_arn]
+
+  lifecycle {
+    ignore_changes = [actions_enabled]
+  }
 }
 
-# Fewer tasks than desired for 5 minutes: a crash loop, or a Spot interruption never replaced.
+# No running task for 5 minutes: a crash loop, an image that will not start, or a Spot
+# interruption never replaced. From ECS's free per-service CPUUtilization, which every running
+# task reports once a minute: a service with no task publishes nothing, and that is the
+# signal. (Container Insights' RunningTaskCount would also see "running < desired", but it is
+# off by design, D7; found 2026-12-01 when these alarms read a metric that did not exist.)
 # notification has no target group; this is the alarm that sees it stop.
-resource "aws_cloudwatch_metric_alarm" "tasks_short" {
+resource "aws_cloudwatch_metric_alarm" "no_task" {
   for_each = toset(var.service_names)
 
-  alarm_name          = "${var.name_prefix}-tasks-short-${each.key}"
-  alarm_description   = "${each.key} runs fewer tasks than desired. What to do: ${local.runbook}#a-service-is-unhealthy-or-short-of-tasks"
-  comparison_operator = "GreaterThanThreshold"
-  threshold           = 0
+  alarm_name          = "${var.name_prefix}-no-task-${each.key}"
+  alarm_description   = "${each.key} has no running task. What to do: ${local.runbook}#a-service-is-unhealthy-or-has-no-task"
+  namespace           = "AWS/ECS"
+  metric_name         = "CPUUtilization"
+  dimensions          = { ClusterName = var.cluster_name, ServiceName = "${var.name_prefix}-${each.key}" }
+  statistic           = "SampleCount"
+  period              = 60
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
   evaluation_periods  = 5
   datapoints_to_alarm = 5
-  treat_missing_data  = "breaching" # Container Insights publishes every minute while a service exists
+  treat_missing_data  = "breaching" # a service that reports nothing has no task running
 
-  metric_query {
-    id          = "short"
-    expression  = "desired - running"
-    label       = "tasks short"
-    return_data = true
+  # Armed by session.sh once the session has settled (see the module header).
+  actions_enabled = false
+  alarm_actions   = [var.topic_arn]
+  ok_actions      = [var.topic_arn]
+
+  lifecycle {
+    ignore_changes = [actions_enabled]
   }
-
-  metric_query {
-    id = "desired"
-    metric {
-      namespace   = "ECS/ContainerInsights"
-      metric_name = "DesiredTaskCount"
-      dimensions  = { ClusterName = var.cluster_name, ServiceName = "${var.name_prefix}-${each.key}" }
-      stat        = "Maximum"
-      period      = 60
-    }
-  }
-
-  metric_query {
-    id = "running"
-    metric {
-      namespace   = "ECS/ContainerInsights"
-      metric_name = "RunningTaskCount"
-      dimensions  = { ClusterName = var.cluster_name, ServiceName = "${var.name_prefix}-${each.key}" }
-      stat        = "Minimum"
-      period      = 60
-    }
-  }
-
-  alarm_actions = [var.topic_arn]
-  ok_actions    = [var.topic_arn]
 }

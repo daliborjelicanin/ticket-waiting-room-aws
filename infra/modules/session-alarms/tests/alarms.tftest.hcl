@@ -21,7 +21,7 @@ run "every_alarm_reaches_the_topic_both_ways" {
     condition = alltrue(concat(
       [contains(aws_cloudwatch_metric_alarm.target_5xx.alarm_actions, var.topic_arn), contains(aws_cloudwatch_metric_alarm.target_5xx.ok_actions, var.topic_arn)],
       [for a in aws_cloudwatch_metric_alarm.unhealthy_targets : (contains(a.alarm_actions, var.topic_arn) && contains(a.ok_actions, var.topic_arn))],
-      [for a in aws_cloudwatch_metric_alarm.tasks_short : (contains(a.alarm_actions, var.topic_arn) && contains(a.ok_actions, var.topic_arn))],
+      [for a in aws_cloudwatch_metric_alarm.no_task : (contains(a.alarm_actions, var.topic_arn) && contains(a.ok_actions, var.topic_arn))],
     ))
     error_message = "Every alarm notifies on ALARM and on OK."
   }
@@ -38,7 +38,7 @@ run "missing_data_is_treated_deliberately" {
   assert {
     condition = alltrue(concat(
       [for a in aws_cloudwatch_metric_alarm.unhealthy_targets : (a.treat_missing_data == "breaching")],
-      [for a in aws_cloudwatch_metric_alarm.tasks_short : (a.treat_missing_data == "breaching")],
+      [for a in aws_cloudwatch_metric_alarm.no_task : (a.treat_missing_data == "breaching")],
     ))
     error_message = "A service that reports nothing is not healthy."
   }
@@ -48,12 +48,32 @@ run "every_service_is_watched" {
   command = plan
 
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.tasks_short) == 3 && contains(keys(aws_cloudwatch_metric_alarm.tasks_short), "notification")
-    error_message = "Every service, notification (no target group) included, has a task-count alarm."
+    condition     = length(aws_cloudwatch_metric_alarm.no_task) == 3 && contains(keys(aws_cloudwatch_metric_alarm.no_task), "notification")
+    error_message = "Every service, notification (no target group) included, has a no-task alarm."
   }
 
   assert {
     condition     = length(aws_cloudwatch_metric_alarm.unhealthy_targets) == 2
     error_message = "Every target group has an unhealthy-target alarm."
+  }
+}
+
+# Created disarmed, so a new alarm evaluated before its metric exists emails nobody; session.sh
+# arms them once settled, and Terraform must never disarm them again on a re-apply.
+run "created_disarmed_and_never_disarmed_again" {
+  command = plan
+
+  assert {
+    condition = alltrue(concat(
+      [!aws_cloudwatch_metric_alarm.target_5xx.actions_enabled],
+      [for a in aws_cloudwatch_metric_alarm.unhealthy_targets : (!a.actions_enabled)],
+      [for a in aws_cloudwatch_metric_alarm.no_task : (!a.actions_enabled)],
+    ))
+    error_message = "Session alarms are created with their actions disabled."
+  }
+
+  assert {
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.no_task : (a.namespace == "AWS/ECS" && a.statistic == "SampleCount")])
+    error_message = "The no-task alarm reads ECS's free per-service metric, not Container Insights (off, D7)."
   }
 }

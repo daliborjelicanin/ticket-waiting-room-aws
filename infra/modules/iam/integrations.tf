@@ -95,6 +95,21 @@ data "aws_iam_policy_document" "saga" {
     }
   }
 
+  # The NeedsHuman* states record SagaNeedsHuman before a human Fail state (D16): the alarm's
+  # only source, since a CMK-encrypted execution's error reaches neither EventBridge nor the
+  # logs. PutMetricData has no resource; the namespace condition is the scope.
+  statement {
+    sid       = "RecordSagaNeedsHuman"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["TicketWaitingRoom/Saga"]
+    }
+  }
+
   statement {
     sid       = "UseTheConnection"
     actions   = ["events:RetrieveConnectionCredentials"]

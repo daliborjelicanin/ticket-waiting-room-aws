@@ -127,7 +127,7 @@
       ],
       "Catch": [
         { "ErrorEquals": ["States.Http.StatusCode.404"], "Next": "RefundPayment" },
-        { "ErrorEquals": ["States.ALL"], "Next": "PaidButNotConfirmed" }
+        { "ErrorEquals": ["States.ALL"], "Next": "NeedsHumanPaidButNotConfirmed" }
       ],
       "Next": "EnqueueTicketIssuance"
     },
@@ -152,7 +152,7 @@
         "MaxAttempts": 4,
         "BackoffRate": 2.0
       }],
-      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "RefundFailed" }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "NeedsHumanRefundFailed" }],
       "Next": "RefundSucceeded"
     },
 
@@ -162,7 +162,7 @@
         "Condition": "{% $refund.refundStatus = 'SUCCEEDED' %}",
         "Next": "ReleaseSeatAfterRefund"
       }],
-      "Default": "RefundFailed"
+      "Default": "NeedsHumanRefundFailed"
     },
 
     "ReleaseSeatAfterRefund": {
@@ -206,7 +206,7 @@
         "MaxAttempts": 4,
         "BackoffRate": 2.0
       }],
-      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "PaidButNotIssued" }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "NeedsHumanPaidButNotIssued" }],
       "Next": "NotifyPurchaseConfirmed"
     },
 
@@ -250,7 +250,7 @@
         "MaxAttempts": 4,
         "BackoffRate": 2.0
       }],
-      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "CompensationFailed" }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "NeedsHumanCompensationFailed" }],
       "Next": "PaymentFailed"
     },
 
@@ -278,12 +278,42 @@
       "Cause": "Payment was not captured. The seat hold has been released."
     },
 
+    "NeedsHumanCompensationFailed": {
+      "Comment": "D16: the one place the error name is known in clear (EventBridge's status event and the logs carry none for a CMK-encrypted execution). Records SagaNeedsHuman, which an alarm emails to ops-alarms, then fails exactly as before: a failed publish never changes the outcome.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:cloudwatch:putMetricData",
+      "Arguments": {
+        "Namespace": "TicketWaitingRoom/Saga",
+        "MetricData": [
+          { "MetricName": "SagaNeedsHuman", "Value": 1, "Unit": "Count" },
+          { "MetricName": "SagaNeedsHuman", "Dimensions": [{ "Name": "FailState", "Value": "CompensationFailed" }], "Value": 1, "Unit": "Count" }
+        ]
+      },
+      "Output": "{% $states.input %}",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "CompensationFailed" }],
+      "Next": "CompensationFailed"
+    },
     "CompensationFailed": {
       "Type": "Fail",
       "Error": "CompensationFailed",
       "Cause": "Payment failed AND the seat could not be released. The hold TTL and the cleanup Lambda are the backstop."
     },
 
+    "NeedsHumanPaidButNotConfirmed": {
+      "Comment": "D16: the one place the error name is known in clear (EventBridge's status event and the logs carry none for a CMK-encrypted execution). Records SagaNeedsHuman, which an alarm emails to ops-alarms, then fails exactly as before: a failed publish never changes the outcome.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:cloudwatch:putMetricData",
+      "Arguments": {
+        "Namespace": "TicketWaitingRoom/Saga",
+        "MetricData": [
+          { "MetricName": "SagaNeedsHuman", "Value": 1, "Unit": "Count" },
+          { "MetricName": "SagaNeedsHuman", "Dimensions": [{ "Name": "FailState", "Value": "PaidButNotConfirmed" }], "Value": 1, "Unit": "Count" }
+        ]
+      },
+      "Output": "{% $states.input %}",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "PaidButNotConfirmed" }],
+      "Next": "PaidButNotConfirmed"
+    },
     "PaidButNotConfirmed": {
       "Type": "Fail",
       "Error": "PaidButNotConfirmed",
@@ -296,12 +326,42 @@
       "Cause": "Payment was captured, the seat inventory definitively refused the confirm (the hold expired or was lost), and the payment has been refunded in full. The hold release that follows is best-effort; the TTL and the cleanup Lambda are its backstop."
     },
 
+    "NeedsHumanRefundFailed": {
+      "Comment": "D16: the one place the error name is known in clear (EventBridge's status event and the logs carry none for a CMK-encrypted execution). Records SagaNeedsHuman, which an alarm emails to ops-alarms, then fails exactly as before: a failed publish never changes the outcome.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:cloudwatch:putMetricData",
+      "Arguments": {
+        "Namespace": "TicketWaitingRoom/Saga",
+        "MetricData": [
+          { "MetricName": "SagaNeedsHuman", "Value": 1, "Unit": "Count" },
+          { "MetricName": "SagaNeedsHuman", "Dimensions": [{ "Name": "FailState", "Value": "RefundFailed" }], "Value": 1, "Unit": "Count" }
+        ]
+      },
+      "Output": "{% $states.input %}",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "RefundFailed" }],
+      "Next": "RefundFailed"
+    },
     "RefundFailed": {
       "Type": "Fail",
       "Error": "RefundFailed",
       "Cause": "Money moved, the seat is definitively not this order's, and the refund did not complete. The order is still PAID with a FAILED or PENDING refund row: retry with POST /orders/{orderId}/refund under a new idempotency key."
     },
 
+    "NeedsHumanPaidButNotIssued": {
+      "Comment": "D16: the one place the error name is known in clear (EventBridge's status event and the logs carry none for a CMK-encrypted execution). Records SagaNeedsHuman, which an alarm emails to ops-alarms, then fails exactly as before: a failed publish never changes the outcome.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:cloudwatch:putMetricData",
+      "Arguments": {
+        "Namespace": "TicketWaitingRoom/Saga",
+        "MetricData": [
+          { "MetricName": "SagaNeedsHuman", "Value": 1, "Unit": "Count" },
+          { "MetricName": "SagaNeedsHuman", "Dimensions": [{ "Name": "FailState", "Value": "PaidButNotIssued" }], "Value": 1, "Unit": "Count" }
+        ]
+      },
+      "Output": "{% $states.input %}",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "PaidButNotIssued" }],
+      "Next": "PaidButNotIssued"
+    },
     "PaidButNotIssued": {
       "Type": "Fail",
       "Error": "PaidButNotIssued",

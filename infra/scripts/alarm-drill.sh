@@ -5,7 +5,7 @@
 #
 #   infra/scripts/alarm-drill.sh dlq        # a message on the ticket-issuance DLQ   (foundation alarm)
 #   infra/scripts/alarm-drill.sh consumer   # issuance stopped, its queue ageing     (foundation alarm)
-#   infra/scripts/alarm-drill.sh saga       # how to force RefundFailed               (EventBridge alert)
+#   infra/scripts/alarm-drill.sh saga       # how to force RefundFailed               (foundation alarm)
 #
 # After `source infra/scripts/tf-env.sh`, as the owner (it sends to a queue and scales a
 # service, which the CI roles cannot). `consumer` needs the session up. Each mode restores what
@@ -57,18 +57,19 @@ case "$MODE" in
     ;;
   saga)
     cat <<'TXT'
-saga: the alert is an EventBridge rule (foundation, saga-needs-human), not an alarm, so there
-is no state to poll. Force RefundFailed with the refund drill (runbook-checkout-saga.md, The
-Refund Path), with the session up and the drill applied:
+saga: the alarm twr-dev-saga-needs-human reads SagaNeedsHuman, which the state machine
+publishes just before a human Fail state. Force RefundFailed with the refund drill
+(runbook-checkout-saga.md, The Refund Path), with the session up and the drill applied:
 
   infra/scripts/session.sh up -- -var 'drill_environment={"seat-inventory":{"SEAT_INVENTORY_HOLD_DURATION":"PT10S"},"checkout":{"PAYMENT_GATEWAY_LATENCY":"PT15S"}}'
   export API=$(terraform -chdir=infra/live/session output -raw invoke_url)
   load-test/scripts/mint-tokens.sh 1
   load-test/scripts/saga-purchase.sh drill-$(date +%s) A1 0 tok_refund_error
 
-The execution ends FAILED with RefundFailed, and within a minute the inbox gets
-"Saga needs a human: RefundFailed in execution <name> ...". A PaymentFailed (tok_decline)
-must NOT send one. Run session.sh up without the drill variable afterwards.
+The execution ends FAILED with RefundFailed after entering NeedsHumanRefundFailed, and the
+inbox gets the twr-dev-saga-needs-human ALARM email within a few minutes, then OK. A
+PaymentFailed (tok_decline) must NOT trigger it. Run session.sh up without the drill variable
+afterwards.
 TXT
     ;;
   *)

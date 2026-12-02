@@ -172,30 +172,21 @@ run "queries_cover_the_runbooks" {
   }
 }
 
-# The saga alert pages for the four Fail states a human must resolve and for none of the four
-# that are ordinary outcomes of a race; it reaches the alarm topic.
-run "saga_alert_matches_only_the_human_fail_states" {
+# The saga alert is an alarm on the metric the saga's NeedsHuman* states publish: pinned like the
+# others, and silent while no saga needs a human.
+run "saga_alert_is_an_alarm_on_the_saga_metric" {
   command = plan
 
   assert {
-    condition = alltrue([for e in ["RefundFailed", "PaidButNotConfirmed", "PaidButNotIssued", "CompensationFailed"] :
-    contains(jsondecode(aws_cloudwatch_event_rule.saga_needs_human.event_pattern).detail.error, e)])
-    error_message = "Every human Fail state pages."
+    condition = (aws_cloudwatch_metric_alarm.saga_needs_human.namespace == "TicketWaitingRoom/Saga"
+      && aws_cloudwatch_metric_alarm.saga_needs_human.metric_name == "SagaNeedsHuman"
+    && aws_cloudwatch_metric_alarm.saga_needs_human.treat_missing_data == "notBreaching")
+    error_message = "The alarm reads SagaNeedsHuman in the saga's namespace, and missing data is healthy."
   }
 
   assert {
-    condition = !anytrue([for e in ["SeatUnavailable", "PaymentFailed", "PurchaseRefunded", "NotAdmitted", "AdmissionNotVerified"] :
-    contains(jsondecode(aws_cloudwatch_event_rule.saga_needs_human.event_pattern).detail.error, e)])
-    error_message = "An ordinary outcome of a race must not page anyone."
-  }
-
-  assert {
-    condition     = jsondecode(aws_cloudwatch_event_rule.saga_needs_human.event_pattern).detail.status == ["FAILED"]
-    error_message = "Only failed executions."
-  }
-
-  assert {
-    condition     = aws_cloudwatch_event_target.saga_needs_human.arn == "arn:aws:sns:eu-central-1:aws:twr-test-ops-alarms"
-    error_message = "The alert goes to the alarm topic."
+    condition = (contains(aws_cloudwatch_metric_alarm.saga_needs_human.alarm_actions, "arn:aws:sns:eu-central-1:aws:twr-test-ops-alarms")
+    && contains(aws_cloudwatch_metric_alarm.saga_needs_human.ok_actions, "arn:aws:sns:eu-central-1:aws:twr-test-ops-alarms"))
+    error_message = "The alert reaches the alarm topic, ALARM and OK."
   }
 }
