@@ -19,7 +19,9 @@ project needs to demonstrate; everything else is secondary.
 Check which phase is currently active before assuming a build tool, deployment target,
 or infra format — the same logical architecture is intentionally rebuilt across phases.
 
-**Phases 1 and 2 are complete; Phase 3 (EKS) is next.** Phase 2 (Terraform) is
+**Phases 1 and 2 are complete; Phase 3 (EKS) is the planned extension, not yet scheduled.** Its
+seams are built and its open work is written down; do not start it, or the carried items,
+unless the owner asks. Phase 2 (Terraform) is
 `docs/phase2-plan.md`: decisions D1–D27 and slices 0–7 with checkboxes, closed 2026-12-03 with
 slice 6 and two slice 5 items carried into Phase 3. Its evidence for Phase 3 is
 `docs/phase2-retro.md` (what the rebuild proved, where the account disagreed with the plan, the
