@@ -2,7 +2,7 @@
 
 The system-level picture. Every diagram here is drawn from the code as it actually
 stands, not from the plan — where a box is planned rather than built it is marked and
-named with the slice that will build it (`phase1-plan.md`).
+named with the slice or phase that will build it (`phase1-plan.md`, `phase2-plan.md`).
 
 Per-module diagrams, with the internals each service is actually responsible for:
 
@@ -30,91 +30,86 @@ Per-module diagrams, with the internals each service is actually responsible for
 — a mirror of the Mermaid below, which remains the source of truth. Regenerate after any
 change here: `docker run --rm -v "$PWD:/out" gtramontina/diagrams:0.23.4 docs/diagrams/architecture.py`.*
 
-Every box below exists and has run on AWS. Cognito and the purchase entry point are in
-`runbook-cognito-auth.md`; the WAF web ACL on the REST stage — a per-IP rate limit and
-Bot Control, both scoped to `POST /events/{id}/purchase` — in `runbook-waf.md`.
+**Phase 2: the same system as Terraform** (`infra/`, `docs/phase2-plan.md`). Every box below is
+built and has run on AWS, in the proof session of 2026-12-02 last. Two stacks
+([ADR 0002](adr/0002-two-stacks.md)): **foundation** stands (about $2.5–3 a month), and
+**session** (marked *session*) is applied for a proof and destroyed after it, by `session.sh` or
+from CI. *Not built:* the WebSocket connect ticket (D18, [ADR 0007](adr/0007-websocket-connect-tickets.md))
+and the gate check-in (D19), both moved to Phase 3. `$connect` is still the unauthenticated,
+throttled service integration Phase 1 built.
 
 ```mermaid
 flowchart LR
     Browser["Browser / client"]
-    COG["Cognito user pool<br/>ticket-users · scope ticketing/ops"]
+    COG["Cognito user pool<br/>buyers · M2M ticketing/ops"]
 
-    subgraph edge["Edge — slice 6"]
-        WAF["WAF<br/>rate limit 100/min per IP + Bot Control<br/>scoped to POST /events/{id}/purchase"]
-        APIGW["API Gateway REST<br/>/{proxy+} → ALB, no authorizer<br/>POST /events/{id}/purchase → saga"]
-        WSAPI["API Gateway WebSocket"]
-        ALB["ALB<br/>X-Edge-Secret: WAF cannot be bypassed"]
+    subgraph edge["Regional edge"]
+        WAF["WAF (session)<br/>buyer rules on queue join + purchase:<br/>flood-guard per IP · credential-guard per token<br/>Bot Control · anonymous IP · managed baseline"]
+        APIGW["API Gateway REST · REGIONAL<br/>stage dev (session)"]
+        WSAPI["API Gateway WebSocket<br/>$connect throttled,<br/>service integration, no Lambda"]
     end
 
-    subgraph fargate["ECS Fargate — one task per bounded context · each an OAuth2 resource server (security-starter)"]
-        WR["waiting-room-service"]
-        SI["seat-inventory-service"]
-        CP["checkout-payment-service"]
-        TI["ticket-issuance-service"]
-        NS["notification-service"]
+    subgraph vpc["Own VPC — 3 AZs, per-service security groups, SG-to-SG only"]
+        subgraph pub["Public subnets"]
+            NAT["zonal NAT Gateway<br/>AZ a (session)"]
+        end
+        subgraph app["Private app subnets — /20, EKS-tagged"]
+            VPCL["VPC Link v2 (session)"]
+            ALB["internal ALB (session)<br/>admits the VPC link only"]
+            subgraph ecs["ECS Fargate ARM64 (session) — base 1 on-demand + Spot, scheduled + target tracking"]
+                WR["waiting-room"]
+                SI["seat-inventory"]
+                CP["checkout-payment"]
+                TI["ticket-issuance"]
+                NS["notification"]
+                MIG["migration task<br/>one-off per deploy, RDS master"]
+                REC["reconciliation task<br/>before every destroy, read-only"]
+            end
+        end
+        subgraph iso["Isolated DB subnets — no route out"]
+            REDIS[("Valkey · TLS (session)<br/>queue sorted sets")]
+            PG[("RDS Postgres (session)<br/>checkout + ticketing dbs<br/>one DML-only role each")]
+        end
+        GWE["Gateway endpoints<br/>S3 + DynamoDB"]
     end
 
-    SFN["Step Functions<br/>checkout saga"]
-
-    subgraph lambdas["Lambda — container images, no Spring"]
-        HC["hold-cleanup-lambda"]
-        QR["qr-generation-lambda"]
-        WSN["queue-socket-lambda<br/>admission notifier"]
+    subgraph regional["Regional services"]
+        DDB[("DynamoDB<br/>seat-inventory · connections")]
+        S3[("S3 QR bucket")]
+        SQS(["SQS queues + DLQs"])
+        SNS{{"SNS purchase-confirmed"}}
+        SFN["Step Functions<br/>checkout saga (session)"]
+        LAMBDA["3 Lambdas ARM64<br/>hold-cleanup · QR · admission notifier"]
+        EB["EventBridge Scheduler<br/>hold cleanup (session)"]
+        KMS["KMS CMK"]
+        CW["CloudWatch alarms<br/>→ ops-alarms email"]
+        AUD["CloudTrail · GuardDuty<br/>Access Analyzer"]
+        SES["SES"]
     end
 
-    EB["EventBridge Scheduler"]
-
-    subgraph data["Data"]
-        REDIS[("ElastiCache Redis<br/>queue sorted sets")]
-        DDB[("DynamoDB<br/>seat-inventory")]
-        PG1[("RDS Postgres<br/>checkout db")]
-        PG2[("RDS Postgres<br/>ticketing db")]
-        S3[("S3<br/>ticket QR objects")]
-        CONN[("DynamoDB<br/>waiting-room-connections")]
-    end
-
-    subgraph msg["Messaging"]
-        QISS(["ticket-issuance-queue"])
-        QQR(["qr-generation-queue"])
-        TOPIC{{"purchase-confirmed<br/>SNS topic"}}
-        QNOTIF(["notifications-queue"])
-        QADM(["queue-admissions"])
-    end
-
-    SES["SES"]
-
-    Browser -->|"sign in → access token + ID token"| COG
-    Browser -->|"Bearer access token"| WAF --> APIGW --> ALB
-    Browser -->|"wss, one socket per tab"| WSAPI
-    WSAPI -->|"$connect / $disconnect<br/><b>AWS service integration — no Lambda</b>"| CONN
-    ALB -->|"the JWT is verified <b>here</b>, in each service"| WR & SI & CP & TI
-
+    Browser -->|"sign in"| COG
+    Browser -->|"Bearer access token"| WAF --> APIGW
+    Browser -->|"wss"| WSAPI -->|"$connect / $disconnect"| DDB
+    APIGW -->|"private integration"| VPCL --> ALB -->|"JWT verified in each service"| WR & SI & CP & TI
+    APIGW -->|"POST …/purchase<br/>StartExecution, no Lambda"| SFN
+    SFN -->|"http:invoke via the stage,<br/>M2M token, same WAF"| APIGW
+    SFN -->|"enqueue issuance · publish"| SQS & SNS
+    SFN -.->|"NeedsHuman* → SagaNeedsHuman metric"| CW
     WR --> REDIS
-    SI --> DDB
-    CP --> PG1
-    TI --> PG2
-
-    APIGW -->|"POST …/purchase with the ID token<br/><b>StartExecution — no Lambda</b><br/>sub + email from verified claims → saga input"| SFN
-    SFN -->|"http:invoke via /{proxy+}<br/>Bearer M2M token, scope ticketing/ops"| APIGW
-    SFN -->|"hold / release / confirm"| SI
-    SFN -->|"create order / charge"| CP
-    COG -.->|"client_credentials<br/>(EventBridge connection)"| SFN
-    SFN -->|"sendMessage"| QISS
-    SFN -->|"publish"| TOPIC
-
-    QISS --> TI
-    TI -->|"ticket id"| QQR --> QR --> S3
-    TI -->|"presigned GET"| S3
-
-    TOPIC --> QNOTIF --> NS --> SES
-    TOPIC -.->|"email subscription"| SES
-
-    EB -->|"every minute"| HC --> DDB
-
-    WR -->|"one message per admitted token"| QADM --> WSN
-    WSN -->|"which sockets hold this token"| CONN
-    WSN -->|"postToConnection"| WSAPI
-
+    WR -->|"one message per admission"| SQS
+    SI -->|"conditional writes"| GWE --> DDB
+    CP & TI --> PG
+    MIG -->|"create db + role, Flyway, grants"| PG
+    REC -->|"SOLD = PAID = CAPTURED = tickets"| PG & DDB
+    TI -->|"presign"| GWE --> S3
+    SNS --> SQS --> TI & NS & LAMBDA
+    LAMBDA -->|"QR render"| S3
+    LAMBDA -->|"postToConnection"| WSAPI
+    EB --> LAMBDA
+    NS --> SES
+    ecs -->|"SQS/SNS/Logs/ECR/Secrets/JWKS"| NAT
+    KMS -.->|"encrypts"| PG & S3 & SQS & SFN
+    AUD -.-> CW
 ```
 
 **Why each store is where it is** — the split is the argument the project exists to make:
@@ -122,7 +117,7 @@ flowchart LR
 | Store | Holds | Chosen because |
 |---|---|---|
 | DynamoDB | seat state, holds | one item, extreme contention. A conditional write settles the race with no lock and no read-modify-write window |
-| Redis sorted set | queue order | FIFO fairness needs a totally-ordered atomic ticket number, which `INCR` + `ZPOPMIN` give in one round trip |
+| Valkey (Redis) sorted set | queue order | FIFO fairness needs a totally-ordered atomic ticket number, which `INCR` + `ZPOPMIN` give in one round trip |
 | Postgres `checkout` | orders, payments | invariants that span rows and involve money — declared as constraints, not application checks |
 | Postgres `ticketing` | tickets | separate bounded context, separate Flyway history, deliberately no FK to orders |
 | S3 | QR images | large immutable blobs served by presigned URL, never proxied through a 0.25-vCPU task |
@@ -430,11 +425,10 @@ concurrency proof: `join.lua` claims the customer's token with `HSETNX` in the s
 trip that enqueues it. Two hundred concurrent joins from one `sub` yield one place. Without
 it the queue's FIFO guarantee is about tokens, not people.
 
-**The trust boundary, stated.** The ALB is internet-facing (Phase 1 forbids a NAT Gateway)
-and `X-Edge-Secret` on its listener rules is no longer what protects identity — the
-services are. The secret's remaining job is to keep traffic from bypassing API Gateway, and
-therefore WAF. Making that structural (an NLB behind a VPC link) is a Phase 2 cost decision,
-not a security one.
+**The trust boundary, stated.** Phase 2 made it structural: the ALB is internal, its security
+group admits only the VPC link's, and `X-Edge-Secret` is gone ([ADR 0003](adr/0003-private-alb-behind-rest.md)).
+No request reaches a service without crossing the stage, and therefore WAF; the services still
+verify every JWT themselves, so identity never depends on where a request came from.
 
 ---
 
@@ -480,10 +474,11 @@ flowchart LR
     S5 --> S6["6 · edge & auth<br/>ALB + APIGW + WebSocket<br/>Cognito + WAF"]
     S6 --> S7["7 · observability + proof<br/>ADOT, X-Ray, dashboard<br/>load test: 0 double-sold"]
     S7 --> S8["8 · wrap-up<br/>README, sweep, retro"]
-    S8 --> P2["Phase 2 · Terraform<br/>from phase1-retro.md"]
+    S8 --> P2["Phase 2 · Terraform<br/>two stacks, CI/CD by OIDC,<br/>proof re-run: 0 double-sold"]
+    P2 --> P3["Phase 3 · EKS<br/>+ socket tickets, gate check-in,<br/>server-side p99, AOT cache"]
 
     classDef done fill:#2f6f4f,stroke:#1d4632,color:#fff;
     classDef todo stroke-dasharray:5 4;
-    class S0,S1,S2,S3,S4,S5,S6,S7,S8 done;
-    class P2 todo;
+    class S0,S1,S2,S3,S4,S5,S6,S7,S8,P2 done;
+    class P3 todo;
 ```

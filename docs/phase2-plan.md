@@ -1260,7 +1260,7 @@ or ruleset**.* Both facts change this entry.
 ### Open functional work, seams and records (retro §7)
 
 **D18. WebSocket: authenticate `$connect` with a single-use connect ticket, which also caps the
-fan-out.** *Settled 2026-11-11.*
+fan-out.** *Settled 2026-11-11. Not built in Phase 2: moved to Phase 3 with slice 6 (2026-12-03), ADR 0007 `proposed`.*
 - *Review: the cap was the smaller half of the problem.* Today `$connect` is a mapping template
   that writes whatever `eventId` and `token` the query string carries (`runbook-websocket-queue.md`:
   "authenticating a token is an authorizer's job"). So it is **unauthenticated**: anyone can
@@ -1324,7 +1324,7 @@ fan-out.** *Settled 2026-11-11.*
   - A race test: N threads presenting one ticket → exactly one connection.
   - Update `QueueSocketIT` and the module's `ARCHITECTURE.md` in the same change.
 
-**D19. The QR's target: ticket verification and an atomic check-in at the gate.** *Settled 2026-11-11.*
+**D19. The QR's target: ticket verification and an atomic check-in at the gate.** *Settled 2026-11-11. Not built in Phase 2: moved to Phase 3 with slice 6 (2026-12-03).*
 - *Review: the question was framed too narrowly.* "Who may `GET /tickets/{id}`" has a real-world
   answer: the people who scan tickets are **gate staff**, and the operation that matters is
   **admitting someone through the gate exactly once**. A screenshot of a QR shared with a friend
@@ -1377,7 +1377,7 @@ budget margin under $20. Earlier the same day it had been settled as opted in.*
   id. They are runtime artefacts in S3, never committed, so the rule is not affected. Screenshots
   of QR codes in docs must blur or replace the host with `<rest-api-id>`.
 
-**D21. Phase 3 seam: make the modules compute-agnostic now.** *Settled 2026-11-11.*
+**D21. Phase 3 seam: make the modules compute-agnostic now.** *Settled 2026-11-11. Built 2026-12-03 (slice 7, ADR 0008): the trust input is `modules/iam` `workload_platform`.*
 - **Carried.** ECS services and task definitions live in `modules/ecs-service` and own nothing
   else. EKS gets its **own root stack** (`live/eks`), applied only for EKS sessions. A 10–15
   minute control plane at $0.10/h does not belong in every session.
@@ -1784,15 +1784,21 @@ Working rhythm per slice: **(a) write the module + `plan` → (b) apply in a ses
 - **Learn:** what the second task and the second AZ do to the losers' p99
   - **Answer (2026-12-02):** the losers' p99 fell from 3.84 s to 1.37 s (2.8×) and the median from 2.35 s to 0.70 s. With one task, 190 losers queue behind one 0.5 vCPU, and a lost race costs as much as a won one (the conditional write fails at DynamoDB, but the request has already waited for a thread). A second task in a second AZ halves the queue and more: the winners' p99 fell too (892 to 575 ms). A loser stops being slow once there is somewhere else to wait, and the lock itself never was the slow part. Phase 1's losers' p99 on one task was 5.0 s.
 
-### 6. Open functional work — session-sized
+### 6. Open functional work — session-sized — **moved to Phase 3 (2026-12-03)**
+*Functional work, not Terraform: none of it changes how the stack is built, and each item needs a
+session of its own. The designs stay as settled (D18, D19; ADR 0007 is `proposed`). Carried
+with the rest in `phase2-retro.md` §3.*
 - [ ] D18 spike: `TransactWriteItems` via the `$connect` service integration, refused handshake on a cancelled transaction; then the socket-ticket endpoint + race test + route throttling
 - [ ] D19 verification endpoint, `ticketing/gate` scope + scanner client, atomic check-in + race test
 - [ ] Step Functions X-Ray segment (retro §7)
 
 ### 7. Phase 3 seam + retro — $0
-- [ ] Confirm `ecs-service` owns nothing else; IAM trust as an input; app subnets carry the EKS tags; sketch `live/eks` (D21)
-- [ ] ADRs 0001–0008 complete (D26)
-- [ ] `docs/phase2-retro.md`; `architecture.md` §1 + PNG updated to the built state; CLAUDE.md *Build Commands*
+- [x] Confirm `ecs-service` owns nothing else; IAM trust as an input; app subnets carry the EKS tags; sketch `live/eks` (D21)
+  - *2026-12-03:* `ecs-service` holds five resources, all ECS (task definition, service, autoscaling target, target-tracking policy, scheduled action). The app subnets carry `kubernetes.io/role/internal-elb = 1` since slice 1. **The trust was not an input yet:** the task roles hard-coded `ecs-tasks.amazonaws.com`. `modules/iam` now takes `workload_platform` (`ecs` default, or `eks`). `eks` trusts EKS Pod Identity for the task roles only, with `sts:TagSession` and conditions on the service's own service account and a `twr-<env>*` cluster; execution and every other role keep their trust. New `tests/trust.tftest.hcl` (3 runs; the Pod Identity assertion proven by breaking its line). With the default the foundation plan must show no changes: to be read on the PR. `infra/live/eks/README.md` is the sketch: no `.tf`, so no gate treats it as a root.
+- [x] ADRs 0001–0008 complete (D26) — *2026-12-03:* 0001–0006 and 0008 accepted, each with its confirmation from the build; 0007 `proposed`, because slice 6 moved to Phase 3.
+- [x] `docs/phase2-retro.md`; `architecture.md` §1 + PNG updated to the built state; CLAUDE.md *Build Commands* — *2026-12-03:* §1 now shows the two stacks as built (internal ALB, VPC tiers, Valkey, the migration and reconciliation tasks, the saga's alarm metric) and marks D18/D19 not built; §6's trust-boundary note and §8's build status follow. CLAUDE.md's phase line updated; no build command changed.
+
+**Phase 2 closed 2026-12-03.** Slices 0–5 and 7 done; slice 6 and two slice 5 items (server-side p99, the AOT cache on Fargate) carried into Phase 3, listed in `phase2-retro.md` §3.
 
 ---
 

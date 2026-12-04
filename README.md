@@ -154,7 +154,9 @@ in Phase 1 by design.
 
 ## Deliberate simplifications, and the phases after this one
 
-Phase 1 optimised for learning depth and near-zero cost, and says so where it cut a corner:
+Phase 1 optimised for learning depth and near-zero cost, and says so where it cut a corner.
+Phase 2 removed the first three (own VPC with private tiers, an internal ALB behind a VPC link,
+proof-size tasks scaled to two before the load):
 
 - **The default VPC, public subnets, no NAT Gateway, one AZ.** Tasks carry public IPs; RDS
   is publicly accessible behind a two-source security group; isolation is security-group
@@ -169,18 +171,24 @@ Phase 1 optimised for learning depth and near-zero cost, and says so where it cu
 
 ## Known gaps
 
-Holes rather than simplifications, listed so a reader does not have to find them. None is
-open; the two Phase 1 left were closed in Phase 2: the saga's first state now asks the waiting room whether the buyer holds
+Holes rather than simplifications, listed so a reader does not have to find them. **Open:**
+the WebSocket `$connect` is unauthenticated (throttled, but anyone can open a socket under any
+queue token); the single-use connect ticket that closes it is designed and moved to Phase 3
+([ADR 0007](docs/adr/0007-websocket-connect-tickets.md)). The two Phase 1 left were closed in Phase 2: the saga's first state now asks the waiting room whether the buyer holds
 an unexpired pass (`GET /events/{id}/admissions/{sub}`, ops scope) and fails `NotAdmitted`
 before holding anything; and the price is the seat's, set at seeding and returned by the
 same conditional write that wins the hold, so the purchase body no longer carries an amount.
 
-**Phase 2** rebuilds the same architecture in Terraform, starting with the network, and adds
-GitHub Actions with OIDC. What Phase 1 taught that Terraform needs (the stack split, the
-values every rebuild minted, the defaults that failed silently, and the decisions to make
-first) is in [`docs/phase1-retro.md`](docs/phase1-retro.md). **Phase 3** re-platforms it
-onto EKS, where the OTLP sidecar becomes a DaemonSet and nothing in a service changes. The plan, with every checkbox and
-what each session found, is [`docs/phase1-plan.md`](docs/phase1-plan.md).
+**Phase 2** rebuilt the same architecture in Terraform (`infra/`): a standing foundation stack
+and a session stack applied by the hour, deployed by GitHub Actions with OIDC, and the
+concurrency proof re-run on it — 0 double-sold, and the losers' p99 cut 2.8× by a second task in
+a second AZ. The plan is [`docs/phase2-plan.md`](docs/phase2-plan.md), the decisions worth an
+ADR are in [`docs/adr/`](docs/adr/), and what it taught is
+[`docs/phase2-retro.md`](docs/phase2-retro.md). **Phase 3** re-platforms it onto EKS, where
+`modules/ecs-service` is the one module replaced, the task roles switch to Pod Identity, and the
+OTLP sidecar becomes a DaemonSet with nothing in a service changing
+([ADR 0008](docs/adr/0008-phase-3-seams.md)). Phase 1's plan and retro are
+[`docs/phase1-plan.md`](docs/phase1-plan.md) and [`docs/phase1-retro.md`](docs/phase1-retro.md).
 
 ## License
 

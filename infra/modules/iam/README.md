@@ -39,6 +39,7 @@ No modules.
 | [aws_iam_policy_document.purchase_apigw](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
 | [aws_iam_policy_document.qr_generation](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
 | [aws_iam_policy_document.queue_notifier](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
+| [aws_iam_policy_document.reconcile](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
 | [aws_iam_policy_document.saga](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
 | [aws_iam_policy_document.scheduler](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
 | [aws_iam_policy_document.seat_inventory](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
@@ -71,6 +72,7 @@ No modules.
 | <a name="input_ses_from_address"></a> [ses\_from\_address](#input\_ses\_from\_address) | The one address notification-service may send as. | `string` | n/a | yes |
 | <a name="input_topic_arns"></a> [topic\_arns](#input\_topic\_arns) | Topic ARNs by short name (modules/messaging). | `map(string)` | n/a | yes |
 | <a name="input_websocket_api_execution_arn"></a> [websocket\_api\_execution\_arn](#input\_websocket\_api\_execution\_arn) | Execution ARN of the WebSocket API, for the notifier's ManageConnections. null until that API exists. | `string` | `null` | no |
+| <a name="input_workload_platform"></a> [workload\_platform](#input\_workload\_platform) | Who assumes the task roles (D21): ecs (ecs-tasks.amazonaws.com, now) or eks (EKS Pod Identity, Phase 3, one service account per service). The permission policies do not change. | `string` | `"ecs"` | no |
 
 ## Outputs
 

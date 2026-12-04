@@ -46,18 +46,32 @@ locals {
     { for k, r in local.integration_roles : k => r.policy },
   )
 
+  # The workload's identity: an ECS task now, an EKS pod later (D21). Only the task roles' trust
+  # changes with the platform; the permission policy above is the same document on both. The
+  # execution roles stay ECS's (on EKS the node pulls the image and nothing assumes them).
+  pod_identity   = var.workload_platform == "eks"
+  task_principal = local.pod_identity ? "pods.eks.amazonaws.com" : "ecs-tasks.amazonaws.com"
+
   role_principal = merge(
-    { for s in keys(local.ecs_services) : "${s}-task" => "ecs-tasks.amazonaws.com" },
+    { for s in keys(local.ecs_services) : "${s}-task" => local.task_principal },
     { for s in keys(local.ecs_services) : "${s}-execution" => "ecs-tasks.amazonaws.com" },
     { for f in keys(local.lambda_policies) : "${f}-lambda" => "lambda.amazonaws.com" },
     { for k, r in local.integration_roles : k => r.principal },
   )
 
   role_source_arn = merge(
-    { for s in keys(local.ecs_services) : "${s}-task" => local.ecs_source_arn },
+    { for s in keys(local.ecs_services) : "${s}-task" => local.pod_identity ? null : local.ecs_source_arn },
     { for s in keys(local.ecs_services) : "${s}-execution" => local.ecs_source_arn },
     { for f in keys(local.lambda_policies) : "${f}-lambda" => null },
     { for k, r in local.integration_roles : k => r.source_arn },
+  )
+
+  # EKS Pod Identity only: the Kubernetes service account allowed to assume the role (null = not
+  # a Pod Identity role). Pod Identity sets it as a session tag, which needs sts:TagSession, and
+  # the condition keeps one service's pods out of another's role, as aws:SourceArn does on ECS.
+  role_service_account = merge(
+    { for k in keys(local.role_policy) : k => null },
+    local.pod_identity ? { for s in keys(local.ecs_services) : "${s}-task" => s } : {},
   )
 }
 
@@ -65,11 +79,31 @@ data "aws_iam_policy_document" "trust" {
   for_each = local.role_policy
 
   statement {
-    actions = ["sts:AssumeRole"]
+    actions = local.role_service_account[each.key] == null ? ["sts:AssumeRole"] : ["sts:AssumeRole", "sts:TagSession"]
 
     principals {
       type        = "Service"
       identifiers = [local.role_principal[each.key]]
+    }
+
+    dynamic "condition" {
+      for_each = local.role_service_account[each.key] == null ? [] : [1]
+
+      content {
+        test     = "StringEquals"
+        variable = "aws:RequestTag/kubernetes-service-account"
+        values   = [local.role_service_account[each.key]]
+      }
+    }
+
+    dynamic "condition" {
+      for_each = local.role_service_account[each.key] == null ? [] : [1]
+
+      content {
+        test     = "ArnLike"
+        variable = "aws:RequestTag/eks-cluster-arn"
+        values   = ["${local.arn}:eks:${local.region}:${local.account_id}:cluster/${var.name_prefix}*"]
+      }
     }
 
     dynamic "condition" {

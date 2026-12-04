@@ -1,22 +1,18 @@
-"""The system topology with official AWS icons — the README's opening picture.
+"""System topology as built (Phase 2, Terraform) with official AWS icons, for the README.
 
-Mirrors docs/architecture.md §1 (the Mermaid diagram stays the source of truth: it renders
-on GitHub and in IntelliJ and diffs as text). This one exists because a reader's first
-look at an AWS architecture expects the icons, and Mermaid cannot draw them where GitHub
-renders it. Regenerate after any change to §1:
+A mirror of docs/architecture.md §1, whose Mermaid stays the source of truth. Regenerate after
+any change there:
 
     docker run --rm -v "$PWD:/out" gtramontina/diagrams:0.23.4 docs/diagrams/architecture.py
-
-which writes docs/diagrams/architecture.png. Nothing to install — the image carries
-Graphviz and the diagrams library.
 """
 from diagrams import Cluster, Diagram, Edge
-from diagrams.aws.compute import ECS, Lambda
+from diagrams.aws.compute import ECR, ECS, Lambda
 from diagrams.aws.database import Dynamodb, ElastiCache, RDS
 from diagrams.aws.engagement import SES
 from diagrams.aws.integration import Eventbridge, SNS, SQS, StepFunctions
-from diagrams.aws.network import ALB, APIGateway
-from diagrams.aws.security import Cognito, WAF
+from diagrams.aws.management import Cloudtrail, Cloudwatch
+from diagrams.aws.network import ALB, APIGateway, Endpoint, InternetGateway, NATGateway
+from diagrams.aws.security import KMS, Cognito, Guardduty, SecretsManager, WAF
 from diagrams.aws.storage import S3
 from diagrams.onprem.client import Users
 
@@ -26,15 +22,16 @@ GRAPH = {
     "labelloc": "t",
     "pad": "0.6",
     "nodesep": "0.45",
-    "ranksep": "1.4",
+    "ranksep": "1.3",
     "splines": "spline",
-    "concentrate": "false",
 }
 NODE = {"fontsize": "13", "fontname": "Sans-Serif"}
 EDGE = {"fontsize": "11", "fontname": "Sans-Serif"}
+SESSION = {"bgcolor": "#FFF4E5", "pencolor": "#E8A33D", "style": "dashed,rounded"}
 
 with Diagram(
-    "ticket-waiting-room — Phase 1 on ECS Fargate (eu-central-1)",
+    "ticket-waiting-room on AWS — as built (Terraform, eu-central-1)\n"
+    "dashed orange = session stack (by the hour), everything else = foundation",
     filename="docs/diagrams/architecture",
     outformat="png",
     show=False,
@@ -43,80 +40,81 @@ with Diagram(
     node_attr=NODE,
     edge_attr=EDGE,
 ):
-    buyer = Users("buyers\n(browser)")
-    cognito = Cognito("Cognito user pool\naccess + ID tokens\nM2M client for the saga")
+    buyer = Users("buyers (browser)")
+    cognito = Cognito("Cognito user pool\nbuyers + M2M\n(ticketing/ops)")
 
-    with Cluster("Edge — regional services"):
-        waf = WAF("WAF\nrate limit + Bot Control\non POST /purchase")
-        apigw = APIGateway("API Gateway REST\n/{proxy+} → ALB\nPOST /purchase → saga")
-        wsapi = APIGateway("API Gateway WebSocket\n$connect/$disconnect →\nDynamoDB, no Lambda")
+    with Cluster("Regional edge"):
+        with Cluster("session", graph_attr=SESSION):
+            waf = WAF("WAF on queue join + purchase\nflood-guard · credential-guard\nBot Control · anonymous IP")
+        apigw = APIGateway("API Gateway REST\nREGIONAL\nstage 'dev' (session)")
+        wsapi = APIGateway("API Gateway WebSocket\n$connect throttled,\nno Lambda")
 
-    saga = StepFunctions("checkout-saga\nhold → order → charge →\nconfirm → issue → notify")
+    with Cluster("Own VPC — 3 AZs, three subnet tiers, per-service SGs"):
+        igw = InternetGateway("IGW")
+        with Cluster("public subnets"):
+            with Cluster("session", graph_attr=SESSION):
+                nat = NATGateway("zonal NAT Gateway\nAZ a")
+        with Cluster("private app subnets (EKS-tagged)"):
+            with Cluster("session", graph_attr=SESSION):
+                alb = ALB("internal ALB\nvia VPC Link v2")
+                with Cluster("ECS Fargate ARM64 — base 1 on-demand + Spot"):
+                    waiting = ECS("waiting-room")
+                    seats = ECS("seat-inventory")
+                    checkout = ECS("checkout-payment")
+                    issuance = ECS("ticket-issuance")
+                    notify = ECS("notification")
+                    migrate = ECS("migration task\n(one-off per deploy)")
+                    reconcile = ECS("reconciliation task\n(before every destroy)")
+        with Cluster("isolated db subnets — no route out"):
+            with Cluster("session", graph_attr=SESSION):
+                valkey = ElastiCache("Valkey t4g.micro\nTLS in transit")
+                rds = RDS("Postgres t4g.micro\nprivate, CMK\none role per service")
+                secret = SecretsManager("RDS secrets")
+        endpoints = Endpoint("gateway endpoints\nS3 + DynamoDB\n(free)")
 
-    # Phase 1's deliberate network simplification, drawn rather than hidden: the default VPC,
-    # public subnets, no NAT Gateway (tasks carry public IPs to reach ECR and the regional
-    # services), everything pinned to eu-central-1a, and security-group-to-security-group
-    # rules as the only isolation. Phase 2 makes this private.
-    with Cluster("Default VPC — public subnets, no NAT, single AZ (eu-central-1a); isolation by security groups"):
-        alb = ALB("ALB (2 AZs, as required)\nX-Edge-Secret\n(cannot bypass WAF)")
-        with Cluster("ECS Fargate — one task per bounded context, public IP, JWT verified in each"):
-            waiting = ECS("waiting-room")
-            seats = ECS("seat-inventory")
-            checkout = ECS("checkout-payment")
-            issuance = ECS("ticket-issuance")
-            notify = ECS("notification")
-        with Cluster("Session-only data, SG → SG rules"):
-            redis = ElastiCache("Redis\nqueue sorted sets\nINCR + ZPOPMIN")
-            rds = RDS("Postgres (single AZ)\ncheckout db · ticketing db\nconstraints, not checks")
-
-    with Cluster("Regional data — outside the VPC, $0 standing"):
-        ddb = Dynamodb("DynamoDB seat-inventory\nconditional writes\nTTL on holds")
-        conn = Dynamodb("DynamoDB\nsocket connections")
-        s3 = S3("S3\nticket QR objects")
-
-    with Cluster("Messaging"):
-        q_issue = SQS("ticket-issuance-queue")
-        q_qr = SQS("qr-generation-queue")
+    with Cluster("Regional data and messaging"):
+        ddb = Dynamodb("DynamoDB\nseat-inventory\n+ connections")
+        s3 = S3("S3 QR bucket")
+        queues = SQS("SQS queues + DLQs")
         topic = SNS("purchase-confirmed")
-        q_notify = SQS("notifications-queue")
-        q_admit = SQS("queue-admissions")
+        kms = KMS("KMS CMK")
 
-    with Cluster("Lambda — container images, no Spring"):
-        cleanup = Lambda("hold-cleanup")
-        qr = Lambda("qr-generation")
-        notifier = Lambda("queue-socket\nadmission notifier")
+    with Cluster("Orchestration and functions"):
+        with Cluster("session", graph_attr=SESSION):
+            saga = StepFunctions("checkout-saga")
+            scheduler = Eventbridge("hold cleanup\nschedule")
+        lambdas = Lambda("3 Lambdas ARM64\nhold-cleanup · QR\n· admission notifier")
 
-    scheduler = Eventbridge("EventBridge Scheduler\nevery minute")
+    ecr = ECR("ECR\nimages by digest")
+    ops = Cloudwatch("CloudWatch\nalarms → email")
+    with Cluster("Account baseline"):
+        trail = Cloudtrail("CloudTrail\n+ security alerts")
+        guard = Guardduty("GuardDuty")
     ses = SES("SES")
 
-    # The edge
     buyer >> Edge(label="sign in") >> cognito
-    buyer >> Edge(label="Bearer access token") >> waf >> apigw >> alb
-    buyer >> Edge(label="wss, one socket per tab") >> wsapi
-    wsapi >> Edge(label="$connect / $disconnect") >> conn
+    buyer >> Edge(label="Bearer token") >> waf >> apigw
+    buyer >> Edge(label="wss") >> wsapi >> Edge(label="$connect / $disconnect") >> ddb
+    apigw >> Edge(label="private integration") >> alb
     alb >> [waiting, seats, checkout, issuance]
+    apigw >> Edge(label="StartExecution ↔ http:invoke", dir="both") >> saga
 
-    # The saga: started by the purchase route, and calling the services back through the
-    # same stage with its own token — one edge, both directions, so the labels do not collide.
-    apigw >> Edge(
-        label="POST /purchase (ID token) → StartExecution, no Lambda\n"
-              "← http:invoke via /{proxy+}, Bearer M2M token",
-        dir="both",
-    ) >> saga
-    cognito >> Edge(label="client_credentials", style="dotted") >> saga
-    saga >> Edge(label="sendMessage") >> q_issue >> issuance
-    saga >> Edge(label="publish") >> topic >> q_notify >> notify >> ses
+    waiting >> valkey
+    seats >> Edge(label="conditional writes") >> endpoints >> ddb
+    issuance >> Edge(label="presign") >> endpoints >> s3
+    [checkout, issuance, migrate] >> rds
+    reconcile >> Edge(label="SOLD = PAID = tickets", style="dashed") >> rds
+    rds - Edge(style="dotted") - secret
+    kms >> Edge(style="dotted", label="encrypts") >> [rds, s3, queues]
 
-    # Stores
-    waiting >> redis
-    seats >> ddb
-    checkout >> rds
-    issuance >> rds
-    issuance >> Edge(label="presigned GET", style="dashed") >> s3
+    saga >> [queues, topic]
+    queues >> [issuance, notify, lambdas]
+    topic >> queues
+    lambdas >> Edge(label="QR render") >> s3
+    notify >> ses
+    scheduler >> lambdas
 
-    # Async edges
-    issuance >> Edge(label="ticket id") >> q_qr >> qr >> s3
-    scheduler >> cleanup >> ddb
-    waiting >> Edge(label="admitted tokens") >> q_admit >> notifier
-    notifier >> conn
-    notifier >> Edge(label="postToConnection") >> wsapi
+    [waiting, notify] >> Edge(label="via NAT: SQS/SNS/Logs/JWKS", style="dashed", color="#E8A33D") >> nat >> igw
+    ecr >> Edge(label="layers via S3 endpoint", style="dashed") >> seats
+    [queues, saga, alb] >> Edge(style="dotted") >> ops
+    [trail, guard] >> Edge(style="dotted") >> ops

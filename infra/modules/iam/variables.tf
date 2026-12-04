@@ -93,3 +93,14 @@ variable "websocket_api_execution_arn" {
   type        = string
   default     = null
 }
+
+variable "workload_platform" {
+  description = "Who assumes the task roles (D21): ecs (ecs-tasks.amazonaws.com, now) or eks (EKS Pod Identity, Phase 3, one service account per service). The permission policies do not change."
+  type        = string
+  default     = "ecs"
+
+  validation {
+    condition     = contains(["ecs", "eks"], var.workload_platform)
+    error_message = "workload_platform is ecs or eks."
+  }
+}

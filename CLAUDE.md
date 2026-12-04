@@ -19,14 +19,17 @@ project needs to demonstrate; everything else is secondary.
 Check which phase is currently active before assuming a build tool, deployment target,
 or infra format — the same logical architecture is intentionally rebuilt across phases.
 
-**Phase 1 is complete; Phase 2 (Terraform) is planned in `docs/phase2-plan.md`**: decisions
-D1–D27, all settled 2026-11-11, and slices 0–7 with checkboxes. Its evidence is
-`docs/phase1-retro.md` (the stack split, the minted values, the defaults to pin). A settled
-D-entry is changed by editing it and dating the change, not by quietly diverging from it in
-code. Keep the slice checkboxes up to date. Phase 1's own plan, with what each session found,
-stays in `docs/phase1-plan.md`. `docs/architecture.md` describes what is **built**, so it
-changes only as Phase 2 slices land; the Phase 2 *target* pictures live in the plan (§1–§2)
-and `docs/diagrams/phase2-*.png`.
+**Phases 1 and 2 are complete; Phase 3 (EKS) is next.** Phase 2 (Terraform) is
+`docs/phase2-plan.md`: decisions D1–D27 and slices 0–7 with checkboxes, closed 2026-12-03 with
+slice 6 and two slice 5 items carried into Phase 3. Its evidence for Phase 3 is
+`docs/phase2-retro.md` (what the rebuild proved, where the account disagreed with the plan, the
+open work, the EKS seams), and the decisions that are expensive to reverse are ADRs in
+`docs/adr/` (0008 is the Phase 3 seam; `infra/live/eks/README.md` sketches the EKS root). Phase
+1's plan and retro stay in `docs/phase1-plan.md` and `docs/phase1-retro.md`. A settled D-entry
+is changed by editing it and dating the change, not by quietly diverging from it in code; keep
+slice checkboxes up to date. `docs/architecture.md` describes what is **built** (the Phase 2
+stack today), so it changes only as work lands; the Phase 2 *target* pictures stay in the plan
+(§1–§2) and `docs/diagrams/phase2-*.png`.
 
 **Diagrams.** `docs/architecture.md` holds the system-level picture — topology, the
 end-to-end purchase sequence, the saga state machine, the seat lifecycle, and the async
