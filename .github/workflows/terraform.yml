@@ -73,7 +73,7 @@ jobs:
       - uses: ./.github/actions/setup-terraform
       - name: OIDC subject
         run: scripts/oidc-subject.sh
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/twr-dev-tf-plan
           role-session-name: plan-${{ github.run_id }}
@@ -195,7 +195,7 @@ jobs:
       - uses: ./.github/actions/setup-terraform
       - name: OIDC subject
         run: scripts/oidc-subject.sh
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/twr-dev-tf-apply-foundation
           role-session-name: apply-foundation-${{ github.run_id }}
