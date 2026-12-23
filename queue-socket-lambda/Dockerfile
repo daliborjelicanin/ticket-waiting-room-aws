@@ -4,7 +4,7 @@
 # managed Lambda runtime offers. The tradeoff is that a plain JDK image has none of the
 # Lambda plumbing, so the runtime interface client (a runtimeOnly dependency, staged into
 # lib/ with everything else) supplies it and the ENTRYPOINT below invokes it directly.
-FROM eclipse-temurin:26-jre
+FROM eclipse-temurin:27-jre
 
 # Lambda's conventional code root. The runtime mounts nothing here — the name is a
 # convention the AWS base images follow, kept so this image reads like a normal one.

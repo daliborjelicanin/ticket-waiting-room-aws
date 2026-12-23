@@ -9,7 +9,7 @@
 # PNG through java.awt/ImageIO, which lives in the java.desktop module. A full JRE has it;
 # a jlink-trimmed runtime would not, and the failure would be a NoClassDefFoundError at
 # first invoke rather than at build time.
-FROM eclipse-temurin:26-jre
+FROM eclipse-temurin:27-jre
 
 # Lambda's conventional code root. The runtime mounts nothing here — the name is a
 # convention the AWS base images follow, kept so this image reads like a normal one.
