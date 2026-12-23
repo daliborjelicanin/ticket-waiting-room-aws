@@ -4,13 +4,13 @@
 # Boot 4's "tools" jarmode rewrites the fat jar into a plain jar plus a lib/
 # directory, split into layers by how often they change. The runtime image then
 # has no nested-jar classloading at all — the manifest Class-Path does the work.
-FROM eclipse-temurin:26-jre AS extract
+FROM eclipse-temurin:27-jre AS extract
 WORKDIR /build
 COPY build/libs/notification-service.jar app.jar
 RUN java -Djarmode=tools -jar app.jar extract --layers --destination extracted
 
 # --- runtime -----------------------------------------------------------------
-FROM eclipse-temurin:26-jre
+FROM eclipse-temurin:27-jre
 WORKDIR /app
 
 # The JVM never needs root, and the ECS task role — not the container user — is

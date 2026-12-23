@@ -4,12 +4,12 @@
 # Project Leyden) recorded by a training run at build time. Built by hand for the measurement
 # only (docs/spike-aot-cache.md); images.yml keeps building ./Dockerfile until the numbers say
 # otherwise. Same base, same layers, same user: the cache is the only difference.
-FROM eclipse-temurin:26-jre AS extract
+FROM eclipse-temurin:27-jre AS extract
 WORKDIR /build
 COPY build/libs/seat-inventory-service.jar app.jar
 RUN java -Djarmode=tools -jar app.jar extract --layers --destination extracted
 
-FROM eclipse-temurin:26-jre
+FROM eclipse-temurin:27-jre
 WORKDIR /app
 RUN groupadd --system --gid 1001 app \
  && useradd --system --uid 1001 --gid app --no-create-home app
